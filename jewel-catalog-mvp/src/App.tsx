@@ -14,7 +14,8 @@ import { apiFetch } from './api'
 type ModelType = 'Product only' | 'Female' | 'Male'
 type Preferences = {
   model_type: ModelType
-  background: string
+  background?: string
+  use_case?: string
   age_range: string
   skin_tone: string
   outfit: string
@@ -41,7 +42,7 @@ const STATUS_LABELS: Record<JobStatus, string> = {
   completed: 'Ready', failed: 'Generation failed', mock_completed: 'Preview mode complete',
 }
 const DEFAULT_PREFERENCES: Preferences = {
-  model_type: 'Product only', background: 'Soft ivory', age_range: 'Young adult',
+  model_type: 'Product only', use_case: 'Product catalog', age_range: 'Young adult',
   skin_tone: 'Choose for me', outfit: 'Traditional',
 }
 
@@ -94,7 +95,7 @@ function PreferenceSummary({ preferences }: { preferences: Preferences }) {
   return (
     <dl className="preference-summary">
       <div><dt>Presentation</dt><dd>{preferences.model_type === 'Product only' ? 'Product only' : `${preferences.model_type} model`}</dd></div>
-      <div><dt>Background</dt><dd>{preferences.background}</dd></div>
+      {preferences.use_case ? <div><dt>Image use</dt><dd>{preferences.use_case}</dd></div> : preferences.background && <div><dt>Background</dt><dd>{preferences.background}</dd></div>}
       {preferences.model_type !== 'Product only' && <>
         <div><dt>Age range</dt><dd>{preferences.age_range}</dd></div>
         <div><dt>Skin tone</dt><dd>{preferences.skin_tone}</dd></div>
@@ -104,14 +105,14 @@ function PreferenceSummary({ preferences }: { preferences: Preferences }) {
   )
 }
 
-function SelectField({ label, value, options, onChange }: {
-  label: string; value: string; options: string[]; onChange: (value: string) => void
+function SelectField({ label, value, options, onChange, disabled = false }: {
+  label: string; value: string; options: string[]; onChange: (value: string) => void; disabled?: boolean
 }) {
   return (
     <label className="select-field">
       <span>{label}</span>
-      <select value={value} onChange={event => onChange(event.target.value)}>
-        {options.map(option => <option key={option}>{option}</option>)}
+      <select value={disabled ? '' : value} disabled={disabled} onChange={event => onChange(event.target.value)}>
+        {disabled ? <option value="">Not applicable for product-only</option> : options.map(option => <option key={option}>{option}</option>)}
       </select>
     </label>
   )
@@ -123,6 +124,7 @@ function StudioPage() {
   const reviewRef = useRef<HTMLDivElement>(null)
   const resultRef = useRef<HTMLDivElement>(null)
   const submittingRef = useRef(false)
+  const requestKey = useRef(crypto.randomUUID())
   const uploadController = useRef<AbortController | null>(null)
   const [source, setSource] = useState<ImageFile | null>(null)
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFERENCES)
@@ -131,6 +133,8 @@ function StudioPage() {
   const [reviewing, setReviewing] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [trackingError, setTrackingError] = useState('')
   const [historyError, setHistoryError] = useState('')
   const [historyReload, setHistoryReload] = useState(0)
@@ -153,7 +157,7 @@ function StudioPage() {
       if (controller.signal.aborted) return
       const restored = jobs.map(job => ({
         id: job.job_id, filename: job.filename, createdAt: Date.parse(job.created_at) || 0,
-        status: job.status, preferences: { ...DEFAULT_PREFERENCES, ...job.preferences },
+        status: job.status, preferences: { ...DEFAULT_PREFERENCES, ...job.preferences, use_case: job.preferences.use_case },
       }))
       setHistory(items => [...items, ...restored.filter(job => !items.some(item => item.id === job.id))].slice(0, 12))
       setSelectedId(current => current || restored[0]?.id || '')
@@ -211,14 +215,10 @@ function StudioPage() {
   }, [selectedId, recheck])
 
   function updatePreference(key: keyof Preferences, value: string) {
-    setPreferences(current => ({
-      ...current, [key]: value,
-      ...(key === 'model_type' && value === 'Product only'
-        && !BACKGROUNDS.some(item => item.label === current.background)
-        ? { background: 'Soft ivory' } : {}),
-    }))
+    setPreferences(current => ({ ...current, [key]: value }))
     setReviewing(false)
     setError('')
+    requestKey.current = crypto.randomUUID()
   }
 
   function acceptFile(file?: File) {
@@ -232,6 +232,7 @@ function StudioPage() {
       setError(file.size === 0 ? 'This file is empty. Choose another photo.' : 'Choose a photo smaller than 10 MB.')
       return
     }
+    requestKey.current = crypto.randomUUID()
     setSource({ file, url: URL.createObjectURL(file) })
     setReviewing(false)
   }
@@ -263,10 +264,10 @@ function StudioPage() {
       const formData = new FormData()
       formData.append('image', source.file)
       const requestPreferences = hasModel ? preferences : {
-        model_type: preferences.model_type, background: preferences.background,
+        model_type: preferences.model_type, use_case: preferences.use_case || 'Product catalog',
       }
       formData.append('preferences', JSON.stringify(requestPreferences))
-      const response = await apiFetch(`/jobs`, { method: 'POST', body: formData, signal: controller.signal })
+      const response = await apiFetch(`/jobs`, { method: 'POST', headers: { 'Idempotency-Key': requestKey.current }, body: formData, signal: controller.signal })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
         throw new Error(typeof body?.detail === 'string' ? body.detail
@@ -280,8 +281,10 @@ function StudioPage() {
         status: 'received', preferences: { ...preferences },
       }
       setHistory(items => [saved, ...items].slice(0, 12))
+      setConfirmDelete(false)
       setSelectedId(saved.id)
       setReviewing(false)
+      requestKey.current = crypto.randomUUID()
       resultRef.current?.focus()
       resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
     } catch (err) {
@@ -293,6 +296,23 @@ function StudioPage() {
       clearTimeout(timeout)
       submittingRef.current = false
       setSubmitting(false)
+    }
+  }
+
+  async function deleteSelectedRequest() {
+    if (!selectedJob || deleting) return
+    setDeleting(true)
+    setMediaError('')
+    try {
+      const response = await apiFetch(`/jobs/${selectedJob.id}`, { method: 'DELETE' })
+      if (!response.ok && response.status !== 404) throw new Error('Deletion failed')
+      setHistory(items => items.filter(job => job.id !== selectedJob.id))
+      setSelectedId('')
+      setConfirmDelete(false)
+    } catch {
+      setMediaError('This request could not be deleted. Please try again.')
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -360,6 +380,7 @@ function StudioPage() {
               <small>JPG, PNG, WebP · Up to 10 MB</small>
               <input ref={inputRef} type="file" aria-label="Upload jewelry photo" accept="image/jpeg,image/png,image/webp" onChange={onFileChange} hidden />
             </div>
+            <div className="guided-question-intro"><h3>Your five styling choices</h3><p>Choose the presentation, model age, skin tone, outfit, and intended image use.</p></div>
             <fieldset className="field-block choice-fieldset">
               <legend>How should we show your jewelry?</legend>
               <div className="style-options mode-options">
@@ -374,23 +395,16 @@ function StudioPage() {
                 ))}
               </div>
             </fieldset>
-            {hasModel && <div className="guided-fields">
-              <SelectField label="Model age" value={preferences.age_range} options={['Young adult', 'Mature adult']} onChange={value => updatePreference('age_range', value)} />
-              <SelectField label="Skin tone" value={preferences.skin_tone} options={['Choose for me', 'Fair', 'Light-medium', 'Medium', 'Deep']} onChange={value => updatePreference('skin_tone', value)} />
-              <SelectField label="Outfit style" value={preferences.outfit} options={['Traditional', 'Contemporary', 'Formal']} onChange={value => updatePreference('outfit', value)} />
-            </div>}
-            <fieldset className="field-block choice-fieldset">
-              <legend>Choose a background</legend>
-              <div className="style-options">
-                {BACKGROUNDS.map(item => <button type="button" key={item.key} className={`style-option ${preferences.background === item.label ? 'selected' : ''}`} aria-pressed={preferences.background === item.label} onClick={() => updatePreference('background', item.label)}>
-                  <span className={`swatch ${item.key}-swatch`} /><span className="swatch-label">{item.label}<span className="swatch-check"><StudioIcon name="check" /></span></span>
-                </button>)}
-              </div>
-              {hasModel && <div className="scene-options" aria-label="Scene backgrounds">
-                {['Luxury studio', 'Wedding', 'Festive', 'Minimal', 'Choose for me'].map(background => <button type="button" key={background} className="scene-option" aria-pressed={preferences.background === background} onClick={() => updatePreference('background', background)}>{background}</button>)}
-              </div>}
-              {!hasModel && !BACKGROUNDS.some(item => item.label === preferences.background) && <p className="field-help">Selected background: {preferences.background}. Choose a swatch above to change it.</p>}
-            </fieldset>
+            {!hasModel && <p className="model-question-help">Product-only photos use your presentation and image-use choices. Select Female or Male above to enable the three model questions.</p>}
+            <div className="guided-fields">
+              <SelectField label="What age should the model appear?" value={preferences.age_range} options={['Young adult', 'Mature adult']} disabled={!hasModel} onChange={value => updatePreference('age_range', value)} />
+              <SelectField label="Which skin tone do you prefer?" value={preferences.skin_tone} options={['Choose for me', 'Fair', 'Light-medium', 'Medium', 'Deep']} disabled={!hasModel} onChange={value => updatePreference('skin_tone', value)} />
+              <SelectField label="What outfit style do you prefer?" value={preferences.outfit} options={['Traditional', 'Contemporary', 'Formal']} disabled={!hasModel} onChange={value => updatePreference('outfit', value)} />
+            </div>
+            <div className="field-block">
+              <SelectField label="Where will you use this image?" value={preferences.use_case || 'Product catalog'} options={['Product catalog', 'Instagram post', 'WhatsApp sharing']} onChange={value => updatePreference('use_case', value)} />
+              <p className="field-help">This guides framing and composition for where your customers will see it.</p>
+            </div>
           </fieldset>
           {error && <p className="error-message" role="alert">{error}</p>}
           {reviewing ? <div className="review-card" ref={reviewRef} tabIndex={-1}>
@@ -434,6 +448,9 @@ function StudioPage() {
             </figure>
           </div>
           {mediaError && <p role="alert" className="error-message">{mediaError} <button type="button" className="text-button" onClick={() => setRecheck(value => value + 1)}>Reload images</button></p>}
+          {selectedJob && !isPending(selectedJob.status) && <div className="delete-request">
+            {confirmDelete ? <><p>Delete this request and its photos? This removes it from your account.</p><button type="button" className="secondary-button" disabled={deleting} onClick={deleteSelectedRequest}>{deleting ? 'Deleting...' : 'Confirm deletion'}</button><button type="button" className="text-button" onClick={() => setConfirmDelete(false)} disabled={deleting}>Keep request</button></> : <button type="button" className="text-button" onClick={() => setConfirmDelete(true)}>Delete this request</button>}
+          </div>}
           {selectedJob && <div className="request-details"><h3>Request details</h3><PreferenceSummary preferences={selectedJob.preferences} /><details><summary>Tracking reference</summary><code>{selectedJob.id}</code></details></div>}
           <div className="result-footer"><div><strong>{selectedJob?.status === 'completed' ? 'Compare the details before use' : 'Your jewelry stays the focus'}</strong><span>{selectedJob?.status === 'completed' ? 'Check stones, settings, shape, and metal color.' : 'Your result will appear above when ready.'}</span></div><button type="button" className="download-button" disabled={selectedJob?.status !== 'completed' || downloading} onClick={downloadOutput}>{downloading ? 'Downloading…' : 'Download PNG'}</button></div>
         </div>
@@ -442,7 +459,7 @@ function StudioPage() {
         <div className="panel-heading"><div><span className="step">03</span><h2 id="history-heading">Recent requests</h2></div><span className="subtle-label">Your account</span></div>
         <p className="field-help">Your latest 12 requests are saved in your account. Select one to check its status or view its image.</p>
         {history.length === 0 && <p className="history-empty">Your requests will appear here after you create your first brief.</p>}
-        <div className="history-list">{history.map(job => <button type="button" className={`history-item ${selectedId === job.id ? 'selected' : ''}`} key={job.id} aria-pressed={selectedId === job.id} disabled={submitting} onClick={() => { setSelectedId(job.id); setRecheck(value => value + 1) }}><span><strong>{job.filename}</strong><small>{job.preferences.model_type} · {job.preferences.background} · {new Date(job.createdAt).toLocaleDateString()}</small></span><span className="history-status">{STATUS_LABELS[job.status]}</span></button>)}</div>
+        <div className="history-list">{history.map(job => <button type="button" className={`history-item ${selectedId === job.id ? 'selected' : ''}`} key={job.id} aria-pressed={selectedId === job.id} disabled={submitting} onClick={() => { setConfirmDelete(false); setSelectedId(job.id); setRecheck(value => value + 1) }}><span><strong>{job.filename}</strong><small>{job.preferences.model_type} · {job.preferences.background} · {new Date(job.createdAt).toLocaleDateString()}</small></span><span className="history-status">{STATUS_LABELS[job.status]}</span></button>)}</div>
       </section>
       {historyError && <p className="error-message" role="alert">{historyError} <button className="text-button" onClick={() => setHistoryReload(value => value + 1)}>Reload requests</button></p>}
         </div>
@@ -502,6 +519,18 @@ function LandingPage() {
   )
 }
 
+function PrivacyPage() {
+  return <main className="app-shell"><SiteHeader /><article className="privacy-page">
+    <p className="eyebrow">JEWEL STUDIO PREVIEW</p><h1>Your photos and account</h1>
+    <h2>What we store</h2><p>Your account profile, jewelry photos, styling preferences, request status, and any generated results are used to provide your workspace. Firebase handles sign-in. The backend uses Supabase for account records and private file storage.</p>
+    <h2>Image processing</h2><p>The current preview assembles an image brief in mock mode. When live generation is enabled, your photo and selected preferences are sent to the image-generation provider to produce a result.</p>
+    <h2>Access and deletion</h2><p>Your photos and results are available through your signed-in account. Use Delete this request in the dashboard to remove a finished request from your account. Private-file cleanup runs periodically while the service is active. Shared files remain available to other requests that still use them.</p>
+    <h2>Retention</h2><p>New preview requests are scheduled for removal after 30 days. Cleanup can be delayed while the free hosting service is asleep. Historical imports and backup copies are managed separately by the studio operator. For account deletion or questions about these copies, contact the person who invited you to the preview.</p>
+    <h2>Browser storage</h2><p>Firebase uses browser storage to keep you signed in. A pending email address may be kept in the current browser tab to finish email-link sign-in.</p>
+    <a className="hero-cta" href="/studio">Open your dashboard</a>
+  </article><SiteFooter /></main>
+}
+
 export default function App() {
   const { user, loading, verified } = useAuth()
   const signIn = window.location.pathname.replace(/\/+$/, '') === '/signin'
@@ -509,6 +538,7 @@ export default function App() {
   useEffect(() => {
     document.title = studio ? 'Create a catalog image | Jewel Studio' : 'Jewel Studio | Jewelry catalog photography'
   }, [studio])
+  if (window.location.pathname.replace(/\/+$/, '') === '/privacy') return <PrivacyPage />
   if (signIn || (studio && (loading || !user || !verified))) return <AuthPage />
   return studio ? <StudioPage key={user!.uid} /> : <LandingPage />
 }

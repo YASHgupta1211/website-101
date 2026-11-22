@@ -17,10 +17,18 @@ class CatalogPreferences(BaseModel):
         "Wedding", "Festive", "Minimal", "Choose for me",
     ] = "Soft ivory"
 
+    use_case: Literal["Product catalog", "Instagram post", "WhatsApp sharing"] = "Product catalog"
+
     def for_generation(self) -> dict:
         if self.model_type == "Product only":
-            return {
+            values = {
                 "model_type": self.model_type,
                 "background": self.background,
             }
-        return self.model_dump()
+        else:
+            values = self.model_dump(exclude={'use_case'})
+        if 'use_case' in self.model_fields_set:
+            values['use_case'] = self.use_case
+            if 'background' not in self.model_fields_set:
+                values.pop('background', None)
+        return values

@@ -6,7 +6,7 @@ screen: first-time successful authentication creates the Firebase account.
 The backend verifies Firebase ID tokens and scopes jobs and profiles to the
 verified account UID.
 
-A Firebase project has not been connected yet. Without configuration, the landing
+Firebase credentials and providers must be configured for each environment. Without configuration, the landing
 page remains public, the studio shows an account-setup message, and protected API
 routes fail closed. No fake sign-in or anonymous fallback is enabled.
 
@@ -71,8 +71,9 @@ key. The runtime identity must be able to read Firebase Auth user records becaus
 token verification also checks revocation and disabled accounts.
 
 Use the **same project ID** on the frontend and backend. Restart the backend after
-configuration changes. This backend does not require Firestore; jobs and profiles
-are still stored in SQLite.
+configuration changes. This backend does not require Firestore. Jobs and profiles use SQLite by default,
+or Supabase PostgreSQL when configured. See [Supabase setup](SUPABASE_SETUP.md)
+for private image storage and a migration that preserves existing account UIDs.
 
 Install the updated dependencies:
 
@@ -148,11 +149,12 @@ Authentication is one launch requirement. Complete these before a public release
 
 1. Validate real image quality and jewelry fidelity, then deliberately enable real
    generation. Mock completion is not a delivered image.
-2. Add per-user quotas, an enforced global spend limit, submission idempotency,
-   and rate limiting. A browser cooldown alone is not an abuse-control boundary.
-3. Replace the in-memory queue with durable job scheduling, recovery, timeouts,
-   and bounded retries. Do not run multiple independent workers against today's
-   queue and assume jobs are coordinated.
+2. Apply SQL 002 and verify the implemented backend quotas, submission idempotency,
+   and cooldown. A monetary provider spending limit is still required before real
+   generation; request quotas alone do not measure dollars.
+3. Apply SQL 002 for persisted claims, expiring leases, and bounded mock retries.
+   Verify restart recovery on the deployment host. Interrupted real attempts fail
+   for review to avoid a duplicate paid request.
 4. Use durable private image storage and a backed-up database. For a single-host
    pilot, persist the backend working directory and run one app process. For
    scaling or ephemeral hosts, move to managed SQL and private object storage.
@@ -172,3 +174,5 @@ Authentication is one launch requirement. Complete these before a public release
 No real Firebase project, billing account, domain, or production deployment is
 created by these code changes. Configure and verify those external resources
 before advertising working signup or public generation.
+
+See [the free-preview launch plan](LAUNCH_PLAN.md) for current implementation status, deployment order, retention controls, and remaining external setup.

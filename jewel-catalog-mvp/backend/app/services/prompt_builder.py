@@ -8,10 +8,21 @@ def build_catalog_prompt(preferences: dict) -> str:
     age_range = preferences.get("age_range", "Young adult")
     skin_tone = preferences.get("skin_tone", "Choose for me")
     outfit = preferences.get("outfit", "Traditional")
-    background = preferences.get("background", "Luxury studio")
+    background = preferences.get("background", "Choose a complementary studio setting that keeps the jewelry prominent")
+    use_case = preferences.get('use_case')
+    compositions = {
+        'Product catalog': 'Use consistent product-catalog framing with the complete jewelry clearly visible and uncluttered surroundings.',
+        'Instagram post': 'Use a square social-post composition with crop-safe margins and a clear jewelry focal point.',
+        'WhatsApp sharing': 'Keep the jewelry large and recognizable in a small phone preview, with clear contrast and simple framing.',
+    }
+    purpose_brief = ''
+    if use_case in compositions:
+        purpose_brief = f"INTENDED USE: {use_case}\n{compositions[use_case]}\n"
+
 
     if model_type == "Product only":
         return f"""
+{purpose_brief}
 Create a premium, photorealistic product-only jewelry catalog photograph.
 
 CUSTOMER PREFERENCES:
@@ -33,6 +44,7 @@ PRODUCT PRESENTATION:
 """
 
     return f"""
+{purpose_brief}
 Create a premium, photorealistic Indian jewelry catalog photograph.
 
 CUSTOMER PREFERENCES:

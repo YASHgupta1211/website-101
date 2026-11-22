@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: jewel-studio-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./jewel-catalog-mvp/backend/Dockerfile
+    dockerContext: ./jewel-catalog-mvp/backend
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATA_BACKEND
+        value: supabase
+      - key: GENERATION_MODE
+        value: mock
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firebase-admin.json
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: jewel-studio-private
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: PILOT_ALLOWED_UIDS
+        sync: false
+      - key: DAILY_USER_LIMIT
+        value: 5
+      - key: DAILY_GLOBAL_LIMIT
+        value: 50
+      - key: SUBMISSION_INTERVAL_SECONDS
+        value: 15
+      - key: ACTIVE_USER_LIMIT
+        value: 1
+      - key: IMAGE_RETENTION_DAYS
+        value: 30

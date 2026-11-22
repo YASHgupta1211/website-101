@@ -61,5 +61,5 @@ export function SiteHeader({ studio = false }: { studio?: boolean }) {
 }
 
 export function SiteFooter() {
-  return <footer className="footer"><a className="brand footer-brand" href="/">jewel<span className="brand-light">studio</span></a><span>Jewelry catalog photography</span><a href="/studio">Open dashboard</a></footer>
+  return <footer className="footer"><a className="brand footer-brand" href="/">jewel<span className="brand-light">studio</span></a><a href="/privacy">Privacy & photos</a><a href="/studio">Open dashboard</a></footer>
 }

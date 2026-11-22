@@ -3,12 +3,15 @@ import hmac
 import json
 import os
 from datetime import datetime, timezone
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 from io import BytesIO
 from app.worker import job_queue
+from app import worker
+from app.job_policy import PilotLimits, check_invitation
+from app.persistence import get_repository
+from app.supabase_backend import get_files
+import asyncio
 
 from fastapi import Depends, File, UploadFile
 from app.auth import AuthUser, require_verified_user
@@ -118,24 +121,7 @@ QUESTIONS = [
 
 
 def init_mock_sessions():
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS mock_sessions (
-                session_id TEXT PRIMARY KEY,
-                status TEXT NOT NULL,
-                image_path TEXT,
-                answers_json TEXT NOT NULL DEFAULT '{}',
-                question_index INTEGER NOT NULL DEFAULT 0,
-                owner_id TEXT
-            )
-        """)
-
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(mock_sessions)")}
-        if "owner_id" not in columns:
-            conn.execute("ALTER TABLE mock_sessions ADD COLUMN owner_id TEXT")
-
-
-init_mock_sessions()
+    get_repository(DB_PATH).initialize()
 
 
 class MockMessage(BaseModel):
@@ -143,17 +129,10 @@ class MockMessage(BaseModel):
 
 
 def get_session(session_id: str, owner_id: str):
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-        conn.row_factory = sqlite3.Row
-        row = conn.execute(
-            "SELECT * FROM mock_sessions WHERE session_id = ? AND owner_id = ?",
-            (session_id, owner_id),
-        ).fetchone()
-
+    row = get_repository(DB_PATH).get_session(session_id, owner_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Session not found.")
-
-    return dict(row)
+    return row
 
 
 def prepare_generation_request(session: dict) -> dict:
@@ -185,14 +164,7 @@ def prepare_generation_request(session: dict) -> dict:
 def start_mock_conversation(user: AuthUser = Depends(require_mock_user)):
     session_id = str(uuid4())
 
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-        conn.execute(
-            """
-            INSERT INTO mock_sessions (session_id, status, answers_json, owner_id)
-            VALUES (?, 'awaiting_photo', '{}', ?)
-            """,
-            (session_id, user.uid),
-        )
+    get_repository(DB_PATH).create_session({"session_id": session_id, "owner_id": user.uid})
 
     return {
         "session_id": session_id,
@@ -207,7 +179,7 @@ async def upload_mock_photo(
     image: UploadFile = File(...),
     user: AuthUser = Depends(require_mock_user),
 ):
-    session = get_session(session_id, user.uid)
+    session = await asyncio.to_thread(get_session, session_id, user.uid)
 
     if session["status"] != "awaiting_photo":
         raise HTTPException(
@@ -231,34 +203,33 @@ async def upload_mock_photo(
             img.verify()
 
         with Image.open(BytesIO(contents)) as img:
-            img.load()
-
             if img.width * img.height > 25_000_000:
                 raise HTTPException(
                     status_code=413,
                     detail="Image dimensions are too large.",
                 )
 
+            img.load()
             normalized = img.convert(
                 "RGBA" if "A" in img.getbands() else "RGB"
             )
-            path = MOCK_UPLOAD_DIR / f"{session_id}.png"
-            normalized.save(path, format="PNG")
+            buffer = BytesIO()
+            normalized.save(buffer, format="PNG")
 
+    except Image.DecompressionBombError:
+        raise HTTPException(status_code=413, detail="Image dimensions are too large.")
     except (UnidentifiedImageError, OSError, ValueError):
         raise HTTPException(status_code=400, detail="Invalid image file.")
     finally:
         await image.close()
 
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-        conn.execute(
-            """
-            UPDATE mock_sessions
-            SET image_path = ?, status = 'collecting_answers'
-            WHERE session_id = ?
-            """,
-            (str(path), session_id),
-        )
+    def save_photo():
+        files = get_files(uploads=MOCK_UPLOAD_DIR)
+        path = files.save_source(user.uid, session_id, buffer.getvalue())
+        get_repository(DB_PATH).update_session(session_id, user.uid, {
+            "image_path": path, "status": "collecting_answers",
+        })
+    await asyncio.to_thread(save_photo)
 
     return {
         "session_id": session_id,
@@ -309,15 +280,9 @@ def answer_mock_question(session_id: str, body: MockMessage, user: AuthUser = De
     complete = next_index == len(QUESTIONS)
     status = "ready_for_generation" if complete else "collecting_answers"
 
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-        conn.execute(
-            """
-            UPDATE mock_sessions
-            SET answers_json = ?, question_index = ?, status = ?
-            WHERE session_id = ?
-            """,
-            (json.dumps(answers), next_index, status, session_id),
-        )
+    get_repository(DB_PATH).update_session(session_id, user.uid, {
+        "answers_json": json.dumps(answers), "question_index": next_index, "status": status,
+    })
 
     if complete:
         return {
@@ -341,6 +306,7 @@ def answer_mock_question(session_id: str, body: MockMessage, user: AuthUser = De
 
 @router.post("/mock/{session_id}/create-job", status_code=201)
 def create_mock_job(session_id: str, user: AuthUser = Depends(require_mock_user)):
+    check_invitation(user.uid)
     session = get_session(session_id, user.uid)
 
     if session["status"] != "ready_for_generation":
@@ -353,25 +319,16 @@ def create_mock_job(session_id: str, user: AuthUser = Depends(require_mock_user)
 
     job_id = str(uuid4())
 
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-        conn.execute(
-            """
-            INSERT INTO jobs (
-                job_id,
-                status,
-                image_path,
-                preferences_json, owner_id, filename, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                job_id,
-                "received",
-                request_data["image_path"],
-                json.dumps(request_data["customer_preferences"]),
-                user.uid, "WhatsApp photo", datetime.now(timezone.utc).isoformat(),
-            ),
-        )
+    saved, _ = get_repository(DB_PATH).reserve_job({
+        "job_id": job_id, "status": "received", "image_path": request_data["image_path"],
+        "preferences_json": json.dumps(request_data["customer_preferences"]),
+        "owner_id": user.uid, "filename": "WhatsApp photo",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "request_key": "whatsapp-" + session_id,
+        "request_hash": hashlib.sha256(json.dumps(request_data["customer_preferences"], sort_keys=True).encode()).hexdigest(),
+        "source_ready": True, "generation_mode": "mock" if worker.MOCK_GENERATION else "real",
+    }, PilotLimits.from_env())
+    job_id = saved["job_id"]
 
     job_queue.put_nowait(job_id)
 

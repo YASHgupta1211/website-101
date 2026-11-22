@@ -14,7 +14,7 @@ The product is intended for both the website and WhatsApp. The current website w
 | Accounts | Google, passwordless email-link, phone-code signup/sign-in; account profile | Configure a real Firebase project and verify provider delivery |
 | Catalog flow | Upload validation, guided preferences, confirmation, job tracking, comparison/download UI | Enable and evaluate real image generation |
 | Privacy | Verified tokens, owner-scoped jobs/files, account-owned history | Retention/deletion policy and operational controls |
-| Reliability | SQLite records, schema upgrades, worker, failure handling | Durable queue, restart recovery, quotas, spending limits, backups |
+| Reliability | SQLite/Supabase records, atomic quotas, leased jobs, deletion/retention | Cloud SQL 002 activation, hosted verification, monetary spending limits, backups |
 | WhatsApp | Signed webhook verification and authenticated mock conversation | Live media handling, conversation flow, result delivery, onboarding |
 
 The code is a development prototype, not a deployed public service. Authentication
@@ -45,7 +45,7 @@ Profiles belong to authenticated accounts; job creation and history require veri
 
 ## Run locally
 
-First follow [Firebase setup](jewel-catalog-mvp/docs/AUTH_AND_DEPLOYMENT.md) and copy the frontend/backend `.env.example` files to `.env` with your project settings. No live Firebase project has been connected yet. Then open two terminals from the repository root.
+First follow [Firebase setup](jewel-catalog-mvp/docs/AUTH_AND_DEPLOYMENT.md) and copy the frontend/backend `.env.example` files to `.env` with your project settings. Then open two terminals from the repository root.
 
 **Frontend:**
 
@@ -75,13 +75,33 @@ Set the frontend API address with `VITE_API_URL` and backend CORS with `ALLOWED_
 
 On Windows PowerShell, use `npm.cmd` instead of `npm` if script execution policy blocks `npm.ps1`.
 
+## Free preview launch
+
+The selected preview uses mock generation, Firebase Hosting for the frontend,
+Render Free for FastAPI, Firebase sign-in, and private Supabase data/storage.
+[Launch plan](jewel-catalog-mvp/docs/LAUNCH_PLAN.md) tracks implemented work,
+cloud setup, deployment commands, public checks, and costs. Apply SQL migration
+002 before running the updated cloud backend. Default quotas and idempotency
+prevent repeated submissions; persisted leases recover interrupted mock work.
+Private photos can be deleted from the dashboard and new requests have retention
+cleanup. Public deployment and real-provider verification remain pending.
+
+## Cloud data storage
+
+Keep Firebase sign-in and use Supabase PostgreSQL for profiles, jobs, and mock
+conversations plus private Storage for photos, results, and prompts. SQLite stays
+the default until `DATA_BACKEND=supabase` is configured. Follow the
+[Supabase setup and data migration guide](jewel-catalog-mvp/docs/SUPABASE_SETUP.md)
+to create the schema and copy existing data before switching. Cloud integration has been connected and migration verified in the local setup.
+New environments need their own credentials and schema checks. Job claims and leases are stored in the database after applying SQL 002.
+
 ## How requests work
 
 ```text
 Firebase sign-in -> Verified token -> Photo + preferences
                                              |
                                              v
-                          Backend validation -> SQLite job + in-memory queue
+                          Backend validation -> SQLite/Supabase job + persistent claim
                                              |
                                              v
                            Worker -> Prompt builder -> Generation service
@@ -94,7 +114,7 @@ A job ID identifies one generation request. The database stores its status, imag
 
 ### Mock mode
 
-`MOCK_GENERATION = True` in `backend/app/worker.py` is the current default. The worker writes `backend/generated/<job_id>.txt`, reports `mock_completed`, and does not call the image API. The website stops polling and explains that no image was generated; download remains disabled.
+`GENERATION_MODE=mock` is the current default. The worker writes a prompt to `backend/generated/<job_id>.txt` in SQLite mode or private Supabase Storage in cloud mode, reports `mock_completed`, and does not call the image API. The website stops polling and explains that no image was generated; download remains disabled.
 
 ### Real generation
 
@@ -102,7 +122,7 @@ To enable real image editing deliberately:
 
 1. Add `OPENAI_API_KEY=your_api_key` to `jewel-catalog-mvp/backend/.env`, preserving the Firebase and other existing settings.
 2. Confirm access to the model configured in `backend/app/services/image_generation.py`.
-3. Change `MOCK_GENERATION` to `False` in the worker and restart the backend if necessary.
+3. Deliberately set `GENERATION_MODE=real` and restart the backend after approving a testing budget and configuring provider spending limits.
 
 The current service submits the original image and constructed prompt to the image-edit API, requesting a high-quality 1024 x 1024 PNG. Provider calls incur charges. Routine tests use mock output and require no paid API calls.
 
@@ -199,7 +219,7 @@ were used. These results do not establish live-provider or production readiness.
 
 ## Before a public launch
 
-This is a development prototype. Generation quotas, payments, durable queue recovery, and production WhatsApp delivery are not implemented. Authentication and per-user authorization are implemented but require Firebase configuration before live use. Job IDs are tracking references, not access controls. Account history can restore status checks but cannot recover work lost from the in-memory queue after a backend restart.
+This release targets an invited mock preview. Quotas, idempotency, persistent job leases, and deletion/retention are implemented and require SQL 002 in cloud environments. Public hosting, deployed sign-in verification, provider spending limits, real image evaluation, and production WhatsApp delivery remain release steps. Job IDs are tracking references; verified ownership controls access. Free hosting can sleep, delaying job recovery and cleanup until it wakes.
 
 Keep secrets on the backend and out of `VITE_` variables, logs, and commits. Do not commit credentials, databases, uploaded photos, generated customer outputs, bytecode, dependencies, or build artifacts.
 

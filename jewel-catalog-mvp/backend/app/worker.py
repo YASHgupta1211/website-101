@@ -1,88 +1,111 @@
+"""Persistent job claims with expiring leases and bounded mock retries."""
 import asyncio
-import sqlite3
-from contextlib import closing
-from pathlib import Path
 import json
+import logging
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from app.persistence import get_repository
+from app.supabase_backend import DataStoreError, get_files
 from app.services.image_generation import generate_catalog_image
 from app.services.prompt_builder import build_catalog_prompt
 
-
-MOCK_GENERATION = True
-
-DB_PATH = Path("jobs.db")
-GENERATED_DIR = Path("generated")
-
+MOCK_GENERATION = os.getenv('GENERATION_MODE', 'mock') != 'real'
+DB_PATH = Path('jobs.db')
+GENERATED_DIR = Path('generated')
+# This is a wake-up hint only. The database is the source of queued work.
 job_queue: asyncio.Queue[str] = asyncio.Queue()
+logger = logging.getLogger(__name__)
 
 
 def get_job_data(job_id: str) -> tuple[str, dict]:
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-        row = conn.execute(
-            """
-            SELECT image_path, preferences_json
-            FROM jobs
-            WHERE job_id = ?
-            """,
-            (job_id,),
-        ).fetchone()
-
-    if row is None:
-        raise ValueError(f"Job not found: {job_id}")
-
-    image_path, preferences_json = row
-
-    return image_path, json.loads(preferences_json)
+    job = get_repository(DB_PATH).get_job(job_id)
+    if job is None:
+        raise ValueError('Job not found.')
+    return job['image_path'], json.loads(job['preferences_json'])
 
 
 def update_status(job_id: str, status: str) -> None:
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-        conn.execute(
-            "UPDATE jobs SET status = ? WHERE job_id = ?",
-            (status, job_id),
-        )
+    get_repository(DB_PATH).update_status(job_id, status)
 
 
-async def process_job(job_id: str) -> None:
-    try:
-        update_status(job_id, "processing")
-
-        input_path, preferences = get_job_data(job_id)
-
-        if not preferences:
-            raise ValueError("Customer preferences are missing.")
-
-        output_path = GENERATED_DIR / f"{job_id}.png"
-
-        if MOCK_GENERATION:
-            prompt = build_catalog_prompt(preferences)
-
-            GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-            prompt_path = GENERATED_DIR / f"{job_id}.txt"
-            prompt_path.write_text(prompt, encoding="utf-8")
-
-            update_status(job_id, "mock_completed")
-            print(f"Mock job {job_id} completed. Prompt saved: {prompt_path}")
-            return
-
-        await asyncio.to_thread(
-            generate_catalog_image,
-            input_path,
-            output_path,
-            preferences,
-        )
-
-        update_status(job_id, "completed")
-
-    except Exception as exc:
-        update_status(job_id, "failed")
-        print(f"Job {job_id} failed: {exc}")
+def process_saved_job(job):
+    repository = get_repository(DB_PATH)
+    job_id, token = job['job_id'], job['lease_token']
+    preferences = json.loads(job['preferences_json'])
+    if not preferences:
+        raise ValueError('Customer preferences are missing.')
+    files = get_files(generated=GENERATED_DIR)
+    if job['generation_mode'] == 'mock':
+        files.save_output(job['owner_id'], job_id, build_catalog_prompt(preferences).encode('utf-8'), mock=True)
+        repository.finish_job(job_id, token, 'mock_completed')
+        return
+    if MOCK_GENERATION:
+        raise ValueError('Live generation is disabled.')
+    with TemporaryDirectory(prefix='jewel-generation-') as directory:
+        input_path = Path(directory) / 'source.png'
+        output_path = Path(directory) / 'result.png'
+        input_path.write_bytes(files.read(job['image_path']))
+        generate_catalog_image(input_path, output_path, preferences)
+        files.save_output(job['owner_id'], job_id, output_path.read_bytes())
+    repository.finish_job(job_id, token, 'completed')
 
 
-async def worker_loop() -> None:
+async def heartbeat(job):
     while True:
-        job_id = await job_queue.get()
+        await asyncio.sleep(30)
         try:
-            await process_job(job_id)
-        finally:
+            renewed = await asyncio.to_thread(get_repository(DB_PATH).renew_lease, job['job_id'], job['lease_token'])
+            if not renewed:
+                return
+        except Exception:
+            logger.warning('Lease renewal failed for job %s.', job['job_id'])
+
+
+async def process_job(job_id=None):
+    repository = get_repository(DB_PATH)
+    job = await asyncio.to_thread(repository.claim_job, job_id)
+    if job is None:
+        return False
+    lease_task = asyncio.create_task(heartbeat(job))
+    processing = asyncio.create_task(asyncio.to_thread(process_saved_job, job))
+    try:
+        await asyncio.shield(processing)
+    except asyncio.CancelledError:
+        # Let a running provider call finish during graceful shutdown.
+        try:
+            await processing
+        except Exception:
+            logger.error('Job %s was interrupted during shutdown.', job['job_id'])
+        raise
+    except Exception as exc:
+        logger.error('Job %s failed (%s).', job['job_id'], type(exc).__name__)
+        try:
+            if isinstance(exc, DataStoreError) and job['generation_mode'] == 'mock' and job['attempts'] < 3:
+                await asyncio.to_thread(repository.retry_job, job['job_id'], job['lease_token'], 10 * job['attempts'])
+            else:
+                await asyncio.to_thread(repository.finish_job, job['job_id'], job['lease_token'], 'failed', 'GENERATION_FAILED')
+        except Exception:
+            logger.error('Could not persist failure for job %s; lease recovery will handle it.', job['job_id'])
+    finally:
+        lease_task.cancel()
+        try:
+            await lease_task
+        except asyncio.CancelledError:
+            pass
+    return True
+
+
+async def worker_loop():
+    while True:
+        try:
+            if await process_job():
+                continue
+        except Exception as exc:
+            logger.error('Job polling unavailable (%s).', type(exc).__name__)
+        try:
+            await asyncio.wait_for(job_queue.get(), timeout=3)
             job_queue.task_done()
+        except asyncio.TimeoutError:
+            pass

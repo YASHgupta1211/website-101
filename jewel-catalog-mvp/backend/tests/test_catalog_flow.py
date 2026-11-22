@@ -41,6 +41,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         self.directory = tempfile.TemporaryDirectory()
         root = Path(self.directory.name)
         self.patches = [
+            patch.dict(os.environ, {"DATA_BACKEND": "sqlite", "DAILY_USER_LIMIT": "1000", "DAILY_GLOBAL_LIMIT": "10000", "SUBMISSION_INTERVAL_SECONDS": "0", "ACTIVE_USER_LIMIT": "100", "PILOT_ALLOWED_UIDS": ""}),
             patch.object(self.main, 'DB_PATH', root / 'jobs.db'),
             patch.object(self.worker, 'DB_PATH', root / 'jobs.db'),
             patch.object(self.whatsapp, 'DB_PATH', root / 'jobs.db'),
@@ -83,6 +84,11 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def run_job(self, job_id):
+        if not self.worker.MOCK_GENERATION:
+            import sqlite3
+            from contextlib import closing
+            with closing(sqlite3.connect(self.main.DB_PATH)) as conn, conn:
+                conn.execute("UPDATE jobs SET generation_mode='real' WHERE job_id=?", (job_id,))
         self.assertEqual(await self.worker.job_queue.get(), job_id)
         try:
             await self.worker.process_job(job_id)
@@ -285,6 +291,94 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 503, response.text)
         finally:
             auth_module.firebase_app.cache_clear()
+
+    async def test_idempotent_submission_and_changed_request_rejection(self):
+        headers = {'Idempotency-Key': 'request-reference-12345'}
+        async def post(data=None):
+            return await self.client.post('/jobs', headers=headers, data=data or {}, files={'image': ('photo.png', self.image, 'image/png')})
+        first = await post()
+        second = await post()
+        self.assertEqual(first.status_code, 202, first.text)
+        self.assertEqual(second.json()['job_id'], first.json()['job_id'])
+        self.assertEqual(len((await self.client.get('/jobs')).json()), 1)
+        self.assertEqual((await post({'style': 'sand'})).status_code, 409)
+        self.user = self.AuthUser(uid='seller-b', email_verified=True)
+        third = await post()
+        self.assertEqual(third.status_code, 202, third.text)
+        self.assertNotEqual(third.json()['job_id'], first.json()['job_id'])
+
+    async def test_daily_and_global_quotas_are_enforced(self):
+        with patch.dict(os.environ, {'DAILY_USER_LIMIT': '2', 'DAILY_GLOBAL_LIMIT': '2'}):
+            self.assertEqual((await self.submit()).status_code, 202)
+            self.assertEqual((await self.submit()).status_code, 202)
+            self.assertEqual((await self.submit()).status_code, 429)
+            self.user = self.AuthUser(uid='seller-b', email_verified=True)
+            self.assertEqual((await self.submit()).status_code, 429)
+
+    async def test_active_limit_and_invitation_are_server_enforced(self):
+        with patch.dict(os.environ, {'PILOT_ALLOWED_UIDS': 'someone-else'}):
+            self.assertEqual((await self.submit()).status_code, 403)
+        with patch.dict(os.environ, {'ACTIVE_USER_LIMIT': '1'}):
+            self.assertEqual((await self.submit()).status_code, 202)
+            self.assertEqual((await self.submit()).status_code, 429)
+
+    async def test_jobs_recover_without_memory_queue_and_reject_stale_workers(self):
+        job_id = (await self.submit()).json()['job_id']
+        await self.worker.job_queue.get()
+        self.worker.job_queue.task_done()
+        repository = self.main.get_repository(self.main.DB_PATH)
+        first = repository.claim_job(job_id, lease_seconds=-2)
+        second = repository.claim_job(job_id)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(first['lease_token'], second['lease_token'])
+        self.assertFalse(repository.finish_job(job_id, first['lease_token'], 'completed'))
+        self.assertTrue(repository.finish_job(job_id, second['lease_token'], 'mock_completed'))
+        another = (await self.submit()).json()['job_id']
+        await self.worker.process_job()
+        self.assertEqual((await self.client.get(f'/jobs/{another}')).json()['status'], 'mock_completed')
+
+    async def test_delete_is_owner_scoped_and_cleanup_removes_files(self):
+        from app import maintenance
+        from app.supabase_backend import get_files
+        job_id = (await self.submit()).json()['job_id']
+        self.assertEqual((await self.client.delete(f'/jobs/{job_id}')).status_code, 409)
+        await self.run_job(job_id)
+        self.user = self.AuthUser(uid='seller-b', email_verified=True)
+        self.assertEqual((await self.client.delete(f'/jobs/{job_id}')).status_code, 404)
+        self.user = self.AuthUser(uid='seller-a', email_verified=True)
+        self.assertEqual((await self.client.delete(f'/jobs/{job_id}')).status_code, 204)
+        self.assertEqual((await self.client.get(f'/jobs/{job_id}/source')).status_code, 404)
+        self.assertEqual((await self.client.get('/jobs')).json(), [])
+        files = get_files(self.main.UPLOAD_DIR, self.worker.GENERATED_DIR)
+        with patch.object(maintenance, 'get_files', return_value=files):
+            self.assertEqual(maintenance.cleanup_once(self.main.DB_PATH), 1)
+            self.assertEqual(maintenance.cleanup_once(self.main.DB_PATH), 0)
+        job = self.main.get_repository(self.main.DB_PATH).get_job(job_id)
+        self.assertEqual(job['image_path'], '')
+        self.assertEqual(job['preferences_json'], '{}')
+
+    async def test_interrupted_real_claim_is_not_replayed(self):
+        with patch.object(self.worker, 'MOCK_GENERATION', False):
+            job_id = (await self.submit()).json()['job_id']
+        repository = self.main.get_repository(self.main.DB_PATH)
+        self.assertIsNotNone(repository.claim_job(job_id, lease_seconds=-2))
+        with patch.object(self.worker, 'generate_catalog_image') as provider:
+            await self.worker.process_job(job_id)
+            provider.assert_not_called()
+        self.assertEqual((await self.client.get(f'/jobs/{job_id}')).json()['status'], 'failed')
+
+    async def test_image_use_replaces_background_and_reaches_prompt(self):
+        for use_case in ('Product catalog', 'Instagram post', 'WhatsApp sharing'):
+            response = await self.submit({'preferences': json.dumps({'model_type': 'Product only', 'use_case': use_case})})
+            self.assertEqual(response.status_code, 202, response.text)
+            job_id = response.json()['job_id']
+            preferences = self.worker.get_job_data(job_id)[1]
+            self.assertEqual(preferences, {'model_type': 'Product only', 'use_case': use_case})
+            from app.services.prompt_builder import build_catalog_prompt
+            self.assertIn('INTENDED USE: ' + use_case, build_catalog_prompt(preferences))
+            await self.run_job(job_id)
+        invalid = await self.submit({'preferences': json.dumps({'use_case': 'unsupported destination'})})
+        self.assertEqual(invalid.status_code, 422)
 
 
 if __name__ == '__main__':

@@ -31,7 +31,7 @@ def generate_catalog_image(
             "Image generation is disabled: OPENAI_API_KEY is not configured."
         )
 
-    client = OpenAI(api_key=api_key)
+    client = OpenAI(api_key=api_key, timeout=90, max_retries=0)
     
     """Edit a jewelry image into a product-catalog image."""
 
@@ -44,7 +44,7 @@ def generate_catalog_image(
 
     with input_path.open("rb") as image_file:
         result = client.images.edit(
-            model="gpt-image-2.5-sunburst",
+            model=os.getenv("IMAGE_MODEL", "gpt-image-2.5-sunburst"),
             image=image_file,
             prompt=prompt,
             quality="high",

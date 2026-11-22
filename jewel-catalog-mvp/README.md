@@ -19,7 +19,7 @@ status and the [setup guide](docs/AUTH_AND_DEPLOYMENT.md) for activation steps.
 - Sign up or sign in with Google, a passwordless email link, or a phone verification code.
 - Upload a JPG, PNG, or WebP photo up to 10 MB.
 - Choose product-only photography or a female/male adult model.
-- Choose a background; model requests also collect age range, skin tone, and outfit.
+- Choose the intended image use (product catalog, Instagram post, or WhatsApp sharing); model requests also collect age range, skin tone, and outfit.
 - Review the photo filename and preferences before submitting.
 - Track queued, generating, ready, failed, and mock-completed requests.
 - Compare the original and generated image and download a PNG.
@@ -63,16 +63,23 @@ Startup upgrades older databases with preference/ownership metadata and the user
 table. Legacy anonymous requests remain stored but are not automatically assigned
 to new accounts.
 
+## Supabase data storage
+
+Set up cloud PostgreSQL and private image storage using the
+[Supabase guide](docs/SUPABASE_SETUP.md). `DATA_BACKEND=sqlite` preserves local
+operation. After running the supplied SQL and copying existing records/files,
+select `DATA_BACKEND=supabase`. Firebase sign-in and API routes remain the same.
+Cloud outages fail closed without falling back to the local database.
+
 ## Generation modes
 
-`backend/app/worker.py` currently sets `MOCK_GENERATION = True`. Mock jobs save
-the assembled prompt under `backend/generated/<job_id>.txt` and stop at
+`GENERATION_MODE=mock` is the current default in the backend environment. Mock jobs save
+the assembled prompt under `backend/generated/<job_id>.txt` in SQLite mode or in the private Supabase bucket in cloud mode and stop at
 `mock_completed`. The website explains that no image was generated and disables
 the image download.
 
 Real image editing is implemented in the image-generation service but is not
-exercised by routine checks. To enable it deliberately, set `MOCK_GENERATION`
-to `False` and configure `OPENAI_API_KEY` in `backend/.env`. Provider calls incur
+exercised by routine checks. To enable it deliberately, set `GENERATION_MODE=real` and configure `OPENAI_API_KEY` in `backend/.env`. Provider calls incur
 charges; confirm model access before enabling. Never put secrets in frontend code.
 
 ## API compatibility
@@ -137,3 +144,12 @@ Firebase Console steps, environment variables, and production prerequisites.
 The previous implementation passed its production build, backend suite, and
 Auth-emulator browser checks. This documentation update does not rerun those
 checks or activate external services.
+
+## Free preview deployment
+
+See [the launch plan](docs/LAUNCH_PLAN.md) for Firebase Hosting and Render setup.
+Run `backend/supabase/migrations/002_launch_controls.sql` before updated cloud
+startup. `GENERATION_MODE=mock` is the default. Quotas, idempotency, persistent
+claims, and owner-checked deletion are enforced by the backend. The dashboard
+includes deletion controls and `/privacy` explains retention. Free hosting can
+sleep, so worker recovery and cleanup resume when the service becomes active.

@@ -6,7 +6,7 @@ Jewel Studio turns a seller's jewelry photo and guided preferences into a catalo
 
 The website supports Firebase Google, passwordless email-link, and phone-code signup/sign-in, guided styling questions, confirmation, tracking, original/result comparison, and PNG download when a real result exists. Firebase must be configured before live sign-in works; missing configuration fails closed. Profiles and the latest 12 job references are loaded from the backend for the current UID. Browser-local profiles/history are no longer treated as account identity or imported into an account. Legacy anonymous database records are retained with no assigned owner.
 
-Generation currently uses `MOCK_GENERATION = True` in the worker. Mock jobs write a prompt text file and finish as `mock_completed`; they do not produce an image. Keep this status distinct from `completed` in the UI. Live WhatsApp webhook verification and signature checks exist, but incoming conversation handling, media download, and result delivery are not implemented. The guided WhatsApp flow is available through authenticated mock endpoints only; these are disabled with `APP_ENV=production`.
+Generation defaults to `GENERATION_MODE=mock`; the worker exposes `MOCK_GENERATION` for compatibility and tests. Mock jobs write a prompt text file and finish as `mock_completed`; they do not produce an image. Keep this status distinct from `completed` in the UI. Live WhatsApp webhook verification and signature checks exist, but incoming conversation handling, media download, and result delivery are not implemented. The guided WhatsApp flow is available through authenticated mock endpoints only; these are disabled with `APP_ENV=production`.
 
 The app routes are `/` (public landing page), `/signin` (signup/sign-in and email-link completion), and `/studio` (authenticated dashboard). Do not replace the landing page with the dashboard or bypass the studio gate. First-time and returning users share the same provider flows; email uses passwordless links, not passwords. Firebase project creation, provider activation, authorized domains, and credentials remain external setup steps.
 
@@ -18,9 +18,9 @@ The application lives in `jewel-catalog-mvp/`.
 - `src/styles.css` defines the responsive luxury-studio design: ivory, olive, restrained gold, serif headings, and accessible focus states. Preserve this visual direction when extending the interface.
 - `public/images/studio-editorial.png` is decorative AI-generated hero artwork. Its provenance and prompt are in `public/images/README.md`. It is an editorial concept, not a customer result or evidence of product accuracy.
 - `backend/app/auth.py` verifies Firebase ID tokens (including revocation/disabled-user checks) and enforces verified email or phone ownership. `docs/AUTH_AND_DEPLOYMENT.md` describes setup and public-launch prerequisites.
-- `backend/app/main.py` defines FastAPI startup, SQLite initialization/migration, upload validation, and job/status/source/result endpoints.
+- `backend/app/main.py` defines FastAPI startup, upload validation, and job/status/source/result endpoints. `persistence.py` selects SQLite or Supabase repositories; `supabase_backend.py` provides backend-only REST and private object storage. `app/migrate_supabase.py` copies local data without deleting it. `docs/SUPABASE_SETUP.md` and `backend/supabase/migrations/001_catalog.sql` describe cloud setup.
 - `backend/app/services/preferences.py` validates website catalog preferences. `prompt_builder.py` constructs separate product-only and human-model prompts; `image_generation.py` calls the image-edit API.
-- `backend/app/worker.py` processes jobs from an in-memory asyncio queue. `backend/app/routers/whatsapp.py` handles webhook security and SQLite-backed mock conversations.
+- `backend/app/worker.py` polls persisted jobs with atomic claims, expiring leases, and heartbeat renewal. `job_queue` is only a wake-up hint. `job_policy.py` defines quotas and deployment validation; `maintenance.py` handles deletion/retention. `backend/app/routers/whatsapp.py` handles webhook security and account-owned mock conversations.
 - `backend/tests/test_catalog_flow.py` contains automated API/worker tests. `backend/test_pipeline.html` is a legacy manual browser harness without bearer-token support; use authenticated `/docs` or tests for the current API; repository-root `images.jpg` is an existing image asset.
 - Frontend/backend `.env.example` files document configuration. `firebase.json` provides SPA hosting rewrites and a local Auth emulator; it does not represent an active deployment.
 - Runtime data includes `backend/jobs.db`, `backend/uploads/`, and `backend/generated/`. Build output is `dist/`; dependencies and TypeScript build caches are under `node_modules/`.
@@ -66,7 +66,7 @@ TypeScript enables strict and unused-code checks. There is no configured formatt
 
 ## Testing Guidelines
 
-Backend tests use Python's standard-library unittest with httpx ASGI requests, temporary storage, and fake provider output. They cover upload validation, preference persistence and rejection, product/model prompts, terminal mock and failure states, original/result retrieval, and the WhatsApp mock conversation. Do not use development data or paid provider calls in routine tests. Security tests cover missing/invalid/revoked tokens, unverified email, owner isolation, profile separation, and legacy migration. Firebase Authentication emulation uses a demo project without real SMS or email; never enable emulator settings on production. The current suite contains 18 backend tests. There is no automated frontend test framework or coverage threshold. Prior browser checks used the official Auth emulator for Google, email-link, and phone signup without real messages; production provider delivery still needs verification.
+Backend tests use Python's standard-library unittest with httpx ASGI requests, temporary storage, and fake provider output. They cover upload validation, preference persistence and rejection, product/model prompts, terminal mock and failure states, original/result retrieval, and the WhatsApp mock conversation. Do not use development data or paid provider calls in routine tests. Security tests cover missing/invalid/revoked tokens, unverified email, owner isolation, profile separation, and legacy migration. Firebase Authentication emulation uses a demo project without real SMS or email; never enable emulator settings on production. The current suite contains 58 backend tests across SQLite and simulated Supabase, including cloud failure and migration checks. There is no automated frontend test framework or coverage threshold. Prior browser checks used the official Auth emulator for Google, email-link, and phone signup without real messages; production provider delivery still needs verification.
 
 For frontend changes, run `npm run build`. For backend changes, run the relevant unittest checks and verify `/health`. For flow changes, manually exercise upload, all presentation modes, conditional questions, review/edit/confirm, mock completion, and failure recovery. Check refresh/history restoration, original/result comparison, polling cancellation, and desktop/phone layouts. Verify unavailable services offer a status recheck instead of encouraging duplicate submissions. Include screenshots for UI changes and record observed verification results and limitations in the PR.
 
@@ -78,6 +78,20 @@ Keep root `README.md` as the project overview and quick start, `jewel-catalog-mv
 
 History uses short, descriptive messages such as `Add WhatsApp integration groundwork`. Follow that style and keep commits focused. PRs should describe the problem and resulting behavior, link relevant issues, list verification steps, and include screenshots for UI changes.
 
+## Supabase Data Backend
+
+`DATA_BACKEND=sqlite` is the default. Switching to `supabase` requires `SUPABASE_URL`,
+`SUPABASE_SECRET_KEY`, and a private `SUPABASE_STORAGE_BUCKET` (default
+`jewel-studio-private`). Run the SQL and copy data before switching. Cloud setup
+and live verification are external steps. Never silently fall back to SQLite on
+cloud failure. Firebase sign-in remains unchanged; the backend secret accesses
+Supabase after owner checks. RLS is enabled and browser-role table grants revoked.
+Keep the secret out of frontend code and logs. Real generation uses temporary
+local files and uploads results before marking completion. Mock mode persists a
+private prompt object. Migration preserves UIDs and anonymous records, skips
+existing cloud records on rerun, and marks old pending jobs failed. It preserves
+all local files. Run SQL migrations 002 and 003 before the launch-control code. Migration 003 repairs a reserved clock-variable name in the original SQL 002. Jobs persist across restarts with atomic claims; interrupted real-provider attempts fail instead of being automatically replayed.
+
 ## Security, Configuration & Deployment Limits
 
 Keep API keys in `backend/.env`. Image generation uses `OPENAI_API_KEY`; WhatsApp verification uses `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_APP_SECRET`. Keep secrets out of frontend code, `VITE_` variables, and logs. Firebase web app identifiers in `VITE_FIREBASE_*` are public configuration, not Admin credentials. Keep service-account JSON outside the repository and use `GOOGLE_APPLICATION_CREDENTIALS` or workload identity for the backend. Frontend/backend project IDs must match; never set `FIREBASE_AUTH_EMULATOR_HOST` on production. Preserve signature verification before accepting webhook events.
@@ -86,4 +100,32 @@ Do not switch off mock mode or make paid image-generation calls merely to run ro
 
 Exclude credentials, SQLite databases, uploaded images, generated customer outputs, bytecode, dependencies, and build artifacts from commits. Decorative website assets under `public/images/` belong in source control; customer output under `backend/generated/` does not. Preserve existing user changes and runtime data.
 
-This is a development prototype: Firebase project configuration, generation quotas, payments, durable queue recovery, and production WhatsApp delivery remain launch requirements. Authentication and owner-scoped file access are implemented; they do not make the remaining infrastructure production-ready. Job IDs are tracking references, not authorization. Account history does not make job processing durable; queued work is currently lost when the in-memory queue restarts. Do not describe the app as production-ready without addressing these gaps.
+The current release targets a free preview with mock generation. Quotas, persistent job recovery, owner-scoped deletion, and retention are implemented. SQL 002 activation, public hosting/provider verification, business contact details, real generation evaluation, payments if charging, and production WhatsApp delivery remain launch steps. Authentication and owner-scoped file access are implemented; they do not make the remaining infrastructure production-ready. Job IDs are tracking references, not authorization. The database is authoritative for queued jobs; mock attempts recover after lease expiry. A potentially billed interrupted real attempt requires review. Do not describe the app as production-ready without addressing these gaps.
+
+## Preview Hosting and Controls
+
+See `docs/LAUNCH_PLAN.md` for the execution plan. Firebase Hosting is the frontend
+and `render.yaml` defines a free Docker API service. Keep secrets in runtime env
+or Render secret files, and keep `GENERATION_MODE=mock` for this preview. Run SQL
+002 and the clock repair in SQL 003 before restarting updated cloud code. Default quotas are 5/user/day,
+50 globally/day, 15 seconds between requests, and one active job per account.
+Idempotency keys are scoped to owner and photo/preferences fingerprint. Terminal
+requests can be deleted through owner-checked DELETE `/jobs/{job_id}`. Retention
+hides new requests after 30 days and retries private-file cleanup hourly while the
+service runs. Legacy imports and external backups require separate handling.
+Free hosting can sleep; do not promise continuous generation or exact cleanup
+timing. `/privacy` describes the preview's data use and deletion controls.
+
+## Website Pilot and Guided Questions
+
+See `docs/WEBSITE_PILOT.md` for the proposed seven-day, five-participant website-only
+workflow pilot. Those are planning defaults, not scheduled invitations. Keep
+mock generation for this phase. All five guided questions remain visible in the
+website. Product-only mode disables age, skin tone, and outfit with an explicit
+not-applicable option. Female/Male modes enable those controls. The fifth website question is intended image use (`use_case`), with Product catalog,
+Instagram post, and WhatsApp sharing choices. Background controls were removed
+from new website briefs; legacy background/style API inputs remain supported.
+The prompt uses intended use to guide composition. Continue omitting
+inapplicable model answers from product-only requests and review summaries.
+
+Day 0 live checks and remaining blockers are recorded in `docs/PILOT_RUN_2026-11-22.md`. The initial SQL clock failure is fixed in source and verified in isolated PostgreSQL; live Supabase repair and the full live rerun remain separate checks.
