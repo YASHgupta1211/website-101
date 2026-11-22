@@ -128,4 +128,4 @@ from new website briefs; legacy background/style API inputs remain supported.
 The prompt uses intended use to guide composition. Continue omitting
 inapplicable model answers from product-only requests and review summaries.
 
-Day 0 live checks and remaining blockers are recorded in `docs/PILOT_RUN_2026-11-22.md`. The initial SQL clock failure is fixed in source and verified in isolated PostgreSQL; live Supabase repair and the full live rerun remain separate checks.
+Day 0 live checks and remaining blockers are recorded in `jewel-catalog-mvp/docs/PILOT_RUN_2026-11-22.md`. The SQL clock repair is active in Supabase; 32 live API checks and a local process-restart recovery check passed using synthetic fixtures, which were removed. Public deployment and browser/provider delivery checks remain pending.

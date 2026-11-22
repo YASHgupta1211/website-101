@@ -15,14 +15,14 @@ use the [website pilot run](WEBSITE_PILOT.md). The [Day 0 execution report](PILO
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | Data | Firebase identity and private Supabase data/files | Connected locally and migration verified |
-| Cost controls | Per-user/global daily limits, cooldown, active-job limit, optional invited UIDs | Implemented; cloud schema present; SQL 003 clock repair pending |
+| Cost controls | Per-user/global daily limits, cooldown, active-job limit, optional invited UIDs | SQL repair active; live daily-quota check passed; global quota verified in isolated PostgreSQL |
 | Duplicate requests | Owner-scoped idempotency key with photo/preferences fingerprint | Implemented in API and frontend |
-| Reliability | Persistent claims, heartbeat, expired leases, bounded retries | Implemented; cloud schema present; SQL 003 clock repair pending |
-| Data lifecycle | Owner-checked deletion, retryable private-file cleanup, 30-day new-request retention | Implemented; cloud schema present; SQL 003 clock repair pending |
+| Reliability | Persistent claims, heartbeat, expired leases, bounded retries | Local process restart recovered a cloud-persisted mock request; lease checks passed in PostgreSQL |
+| Data lifecycle | Owner-checked deletion, retryable private-file cleanup, 30-day new-request retention | Live owner deletion and foreign-account rejection passed; scheduled retention remains implemented |
 | Privacy | `/privacy` notice describing actual preview behavior | Implemented; operator identity/contact still needed for wider launch |
 | Frontend hosting | Firebase SPA rewrites and response headers | Configured; public deployment pending account access/backend URL |
 | Backend hosting | Non-root Dockerfile and free Render Blueprint | Docker build and isolated container smoke checks passed; deployment pending |
-| Verification | SQLite/Supabase simulated integration suite and frontend build | 58 backend tests passed; frontend build passed; browser checks unavailable |
+| Verification | Backend suite, frontend build, live API checks | 58 backend tests, frontend build, 32 live checks and restart check passed; browser checks pending |
 | Public checks | HTTPS, deployed sign-in, CORS, account isolation, mock job, delete/reload | Pending deployed URLs |
 
 ## Deploy in order
@@ -31,8 +31,8 @@ use the [website pilot run](WEBSITE_PILOT.md). The [Day 0 execution report](PILO
    ran the original SQL 002 must run `backend/supabase/migrations/003_fix_job_clock.sql`
    in the Supabase SQL Editor. It is additive and rerunnable. Keep the current server
    running until it succeeds, then restart with the updated code.
-2. Connect Firebase and Render account access, or deploy through their dashboards.
-   Review and push the prepared source before a Git-based Render deployment.
+2. Connect Render account access, or deploy through its dashboard. Existing Firebase
+   credentials provide Hosting access. The prepared source is pushed to GitHub.
 3. In Render, create a Blueprint from repository-root `render.yaml`. It selects
    `plan: free`, one web service, Supabase, and `GENERATION_MODE=mock`.
 4. Set the prompted environment variables. Add the existing Firebase Admin JSON
