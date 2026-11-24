@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 
 MESSAGES = {
+    'INSUFFICIENT_CREDITS': 'You have no image credits left. Open your wallet to see plans.',
     'DAILY_LIMIT': 'You have reached your daily image-request limit. Please try again tomorrow.',
     'GLOBAL_LIMIT': 'The studio has reached its daily request limit. Please try again tomorrow.',
     'RATE_LIMIT': 'Please wait a moment before creating another request.',
@@ -16,28 +17,30 @@ MESSAGES = {
 class SubmissionError(RuntimeError):
     def __init__(self, code):
         self.code = code
-        self.status_code = 409 if code == 'IDEMPOTENCY_MISMATCH' else 403 if code == 'INVITE_REQUIRED' else 429
+        self.status_code = 402 if code == 'INSUFFICIENT_CREDITS' else 409 if code == 'IDEMPOTENCY_MISMATCH' else 403 if code == 'INVITE_REQUIRED' else 429
         super().__init__(MESSAGES[code])
 
 
 @dataclass(frozen=True)
 class PilotLimits:
-    daily_user: int = 5
-    daily_global: int = 50
+    daily_user: int = 0
+    daily_global: int = 0
     interval_seconds: int = 15
     active_user: int = 1
 
     @classmethod
     def from_env(cls):
         return cls(
-            daily_user=max(0, int(os.getenv('DAILY_USER_LIMIT', '5'))),
-            daily_global=max(0, int(os.getenv('DAILY_GLOBAL_LIMIT', '50'))),
+            daily_user=max(0, int(os.getenv('DAILY_USER_LIMIT', '0'))),
+            daily_global=max(0, int(os.getenv('DAILY_GLOBAL_LIMIT', '0'))),
             interval_seconds=max(0, int(os.getenv('SUBMISSION_INTERVAL_SECONDS', '15'))),
             active_user=max(1, int(os.getenv('ACTIVE_USER_LIMIT', '1'))),
         )
 
     def rpc_values(self):
-        return {'p_daily_user': self.daily_user, 'p_daily_global': self.daily_global,
+        # SQL count >= NULL is not true, disabling only that quota. Compatible
+        # with deployed catalog_reserve functions; no schema migration needed.
+        return {'p_daily_user': self.daily_user or None, 'p_daily_global': self.daily_global or None,
                 'p_interval': self.interval_seconds, 'p_active_user': self.active_user}
 
 
@@ -51,11 +54,11 @@ def check_submission(rows, owner_id, now, limits):
     today = now - now % 86400
     daily = [row for row in rows if row.get('submitted_at', 0) >= today]
     owned = [row for row in daily if row['owner_id'] == owner_id]
-    if len(owned) >= limits.daily_user:
+    if limits.daily_user and len(owned) >= limits.daily_user:
         raise SubmissionError('DAILY_LIMIT')
-    if len(daily) >= limits.daily_global:
+    if limits.daily_global and len(daily) >= limits.daily_global:
         raise SubmissionError('GLOBAL_LIMIT')
-    if any(row['owner_id'] == owner_id and row.get('submitted_at', 0) > now - limits.interval_seconds for row in rows):
+    if limits.interval_seconds and any(row['owner_id'] == owner_id and row.get('submitted_at', 0) > now - limits.interval_seconds for row in rows):
         raise SubmissionError('RATE_LIMIT')
     active = sum(row['owner_id'] == owner_id and row['status'] in ('received', 'queued', 'processing') for row in rows)
     if active >= limits.active_user:

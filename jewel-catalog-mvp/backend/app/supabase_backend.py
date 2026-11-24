@@ -52,7 +52,7 @@ class SupabaseAPI:
         except httpx.RequestError:
             raise DataStoreError('Cloud data is temporarily unavailable. Please try again.') from None
         if not response.is_success:
-            if response.status_code in (403, 409, 429):
+            if response.status_code in (402, 403, 409, 429):
                 try:
                     code = response.json().get('message')
                 except (ValueError, AttributeError):
@@ -91,8 +91,14 @@ class SupabaseRepository:
         self.api.insert('jobs', job)
 
     def reserve_job(self, job, limits):
+        # Fail closed if the wallet migration is absent, before a billable job.
+        if job.get('generation_mode') == 'real':
+            self.get_wallet(job['owner_id'])
         result = self.api.request('POST', '/rest/v1/rpc/catalog_reserve', json={'p_job': job, **limits.rpc_values()}).json()
         return result['job'], result['created']
+
+    def get_wallet(self, owner_id):
+        return self.api.request('POST', '/rest/v1/rpc/catalog_wallet', json={'p_owner': owner_id}).json()
 
     def set_source(self, job_id, location):
         self.api.request('PATCH', '/rest/v1/jobs', params={'job_id': f'eq.{job_id}', 'source_ready': 'eq.false'}, json={'image_path': location})

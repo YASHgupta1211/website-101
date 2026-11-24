@@ -14,11 +14,15 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.tables = {'jobs': [], 'users': [], 'mock_sessions': []}
+        from app.suite_store import TABLES
+        self.tables.update({table: [] for table in TABLES})
+        self.tables['legacy_owners'] = [{'id':uid,'shop_id':'','owner_id':uid,'data':'{}','created_at':1} for uid in ('seller-a','seller-b','phone-user')]
         self.objects = {}
         self.outage = False
         self.fail_upload = False
         self.public_bucket = False
         self.calls = []
+        self.wallets = {}
         original_client = httpx.Client
         self.cloud_patches = [
             patch.dict(os.environ, {'DATA_BACKEND': 'supabase', 'SUPABASE_URL': 'https://catalog.supabase.co', 'SUPABASE_SECRET_KEY': 'sb_secret_test', 'SUPABASE_STORAGE_BUCKET': 'jewel-studio-private'}),
@@ -74,7 +78,7 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
                 return actual is not None and actual < int(value[3:])
             rendered = str(actual).lower() if isinstance(actual, bool) else str(actual)
             return rendered == value.removeprefix('eq.')
-        matches = [row for row in rows if all(match(row, key, value) for key, value in params.items() if key not in ('select', 'order', 'limit', 'on_conflict'))]
+        matches = [row for row in rows if all(match(row, key, value) for key, value in params.items() if key not in ('select', 'order', 'limit', 'on_conflict', 'offset'))]
         if request.method == 'GET':
             if table == 'jobs':
                 matches.sort(key=lambda row: (row['created_at'], row['job_id']), reverse=True)
@@ -110,6 +114,9 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         from app.job_policy import PilotLimits, SubmissionError, check_submission
         rows = self.tables['jobs']
         now = int(time.time())
+        if name == 'catalog_wallet':
+            wallet = self.wallets.setdefault(args['p_owner'], {'balance': 10, 'welcome_credits': 10, 'entries': [{'amount': 10, 'kind': 'welcome', 'job_id': None, 'created_at': now}]})
+            return httpx.Response(200, json=wallet)
         if name == 'catalog_reserve':
             job = args['p_job']
             existing = next((row for row in rows if job.get('request_key') and row['owner_id'] == job['owner_id'] and row.get('request_key') == job['request_key']), None)

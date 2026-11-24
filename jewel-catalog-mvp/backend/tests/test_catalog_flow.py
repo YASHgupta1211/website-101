@@ -60,6 +60,14 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         self.user = self.AuthUser(uid='seller-a', email='a@example.com', name='Seller A', email_verified=True)
         self.main.app.dependency_overrides[self.require_user] = lambda: self.user
         self.main.init_db()
+        from app.suite_store import SuiteStore
+        import sqlite3
+        from contextlib import closing
+        for uid in ('seller-a', 'seller-b', 'phone-user'):
+            SuiteStore(self.main.DB_PATH).put('legacy_owners', {'id':uid,'shop_id':'','owner_id':uid,'data':{},'created_at':1})
+            with closing(sqlite3.connect(self.main.DB_PATH)) as conn, conn:
+                conn.execute('INSERT OR IGNORE INTO wallets(owner_id,balance) VALUES (?,10)',(uid,))
+                conn.execute("INSERT OR IGNORE INTO wallet_entries(entry_id,owner_id,amount,kind) VALUES (?,?,10,'welcome')",('welcome:'+uid,uid))
         self.whatsapp.init_mock_sessions()
         image = BytesIO()
         Image.new('RGB', (16, 16), 'white').save(image, format='PNG')
@@ -122,6 +130,83 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             for value in preferences.values():
                 self.assertIn(value, prompt)
             self.assertIn('MODEL AND STYLING:', prompt)
+
+    async def test_age_bands_and_modern_outfit_reach_saved_prompt(self):
+        for age in ('20-25', '25-30', '30-35', '35-40', '40-45', '45-50', '50-55', '55-60', '60+'):
+            preferences = {'model_type': 'Female', 'age_range': age, 'outfit': 'Modern', 'use_case': 'Instagram post'}
+            response = await self.submit({'preferences': json.dumps(preferences)})
+            self.assertEqual(response.status_code, 202, response.text)
+            job_id = response.json()['job_id']
+            await self.run_job(job_id)
+            if hasattr(self, 'objects'):
+                from app.supabase_backend import get_files
+                files = get_files()
+                prompt = files.read(files.location(self.user.uid, job_id, 'prompt.txt')).decode('utf-8')
+            else:
+                prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8')
+            self.assertIn('apparent age ' + age, prompt)
+            self.assertIn('Modern outfit', prompt)
+        response = await self.submit({'preferences': json.dumps({'model_type': 'Female', 'age_range': '15-20'})})
+        self.assertEqual(response.status_code, 422)
+
+    async def test_presentation_briefs_are_distinct_and_compact(self):
+        from app.services.prompt_builder import build_catalog_prompt
+        briefs = {use: build_catalog_prompt({'model_type': 'Product only', 'use_case': use}) for use in ('Product catalog', 'Instagram post', 'WhatsApp sharing')}
+        self.assertIn('Neutral ivory seamless', briefs['Product catalog'])
+        self.assertIn('asymmetrical placement', briefs['Instagram post'])
+        self.assertIn('thumbnail size', briefs['WhatsApp sharing'])
+        for prompt in briefs.values():
+            self.assertIn('100mm macro', prompt)
+            self.assertIn('diffused key softbox', prompt)
+            self.assertIn('gemstone count/placement', prompt)
+            self.assertNotIn('MODEL AND STYLING:', prompt)
+            self.assertLess(len(prompt.split()), 300)
+
+    async def test_model_framing_and_skin_override_every_destination(self):
+        from app.services.prompt_builder import build_catalog_prompt
+        for model in ('Female', 'Male'):
+            for destination in ('Product catalog', 'Instagram post', 'WhatsApp sharing'):
+                prompt = build_catalog_prompt({'model_type': model, 'use_case': destination, 'skin_tone': 'Deep'})
+                self.assertIn('show the entire head and hair', prompt)
+                self.assertIn('WEARING REQUIRED:', prompt)
+                self.assertIn('Never hold, pinch, lift or present', prompt)
+                self.assertIn('through its existing bail', prompt)
+                self.assertIn('overrides tight framing', prompt)
+                self.assertIn('skin tone Deep', prompt)
+                self.assertIn('no whitening', prompt)
+                self.assertIn('visible fine pores', prompt)
+                self.assertIn('45 degrees', prompt)
+                self.assertIn('relaxed shoulders', prompt)
+                self.assertIn('fine facial hair', prompt)
+                self.assertIn('soft highlight roll-off', prompt)
+                self.assertIn('Do not invent a bridal jewellery set', prompt)
+        modern = build_catalog_prompt({'model_type': 'Female', 'outfit': 'Modern'})
+        self.assertNotIn('Wardrobe: refined Indian festive textiles', modern)
+        product = build_catalog_prompt({'model_type': 'Product only'})
+        self.assertNotIn('FRAMING OVERRIDE:', product)
+        self.assertNotIn('WEARING REQUIRED:', product)
+        self.assertNotIn('Skin: lifelike', product)
+
+    async def test_optional_wishes_are_saved_and_reach_prompt(self):
+        from app.supabase_backend import get_files
+        for model in ('Product only', 'Female', 'Male'):
+            response = await self.submit({'preferences': json.dumps({'model_type': model, 'use_case': 'Instagram post', 'notes': '  Bengali festive styling; soft light  '})})
+            self.assertEqual(response.status_code, 202, response.text)
+            job_id = response.json()['job_id']
+            await self.run_job(job_id)
+            self.assertEqual(self.worker.get_job_data(job_id)[1]['notes'], 'Bengali festive styling; soft light')
+            if hasattr(self, 'objects'):
+                files = get_files()
+                prompt = files.read(files.location(self.user.uid, job_id, 'prompt.txt')).decode()
+            else:
+                prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8')
+            self.assertIn('Bengali festive styling; soft light', prompt)
+            self.assertIn('Never override product fidelity', prompt)
+        for notes in ('x' * 401, ['invalid']):
+            response = await self.submit({'preferences': json.dumps({'notes': notes})})
+            self.assertEqual(response.status_code, 422)
+        from app.services.preferences import CatalogPreferences
+        self.assertNotIn('notes', CatalogPreferences(notes='   ').for_generation())
 
     async def test_product_only_removes_hidden_model_answers(self):
         preferences = {'model_type': 'Product only', 'background': 'Warm sand', 'age_range': 'Mature adult', 'outfit': 'Formal'}
@@ -306,6 +391,34 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         third = await post()
         self.assertEqual(third.status_code, 202, third.text)
         self.assertNotEqual(third.json()['job_id'], first.json()['job_id'])
+
+    async def test_private_wallet_and_public_plans(self):
+        first = await self.client.get('/wallet')
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()['balance'], 10)
+        self.assertEqual(first.headers['cache-control'], 'private, no-store')
+        self.assertEqual(len((await self.client.get('/wallet')).json()['entries']), 1)
+        self.user = self.AuthUser(uid='seller-b', email_verified=True)
+        self.assertEqual((await self.client.get('/wallet?owner_id=seller-a')).json()['balance'], 10)
+        self.assertEqual((await self.client.post('/wallet', json={'balance': 999})).status_code, 405)
+        self.main.app.dependency_overrides[self.require_user] = lambda: None
+        self.main.app.dependency_overrides.clear()
+        self.assertEqual((await self.client.get('/wallet')).status_code, 401)
+        plans = (await self.client.get('/plans')).json()
+        self.assertFalse(plans['checkout_enabled'])
+        self.assertEqual([(p['price'], p['credits']) for p in plans['plans']], [(99, 10), (999, 120), (9999, 1300)])
+
+    async def test_daily_quotas_can_be_disabled_without_disabling_active_limit(self):
+        from app.job_policy import PilotLimits
+        with patch.dict(os.environ, {'DAILY_USER_LIMIT': '0', 'DAILY_GLOBAL_LIMIT': '0'}):
+            limits = PilotLimits.from_env()
+            self.assertIsNone(limits.rpc_values()['p_daily_user'])
+            self.assertIsNone(limits.rpc_values()['p_daily_global'])
+            for _ in range(6):
+                response = await self.submit()
+                self.assertEqual(response.status_code, 202, response.text)
+            with patch.dict(os.environ, {'ACTIVE_USER_LIMIT': '1'}):
+                self.assertEqual((await self.submit()).status_code, 429)
 
     async def test_daily_and_global_quotas_are_enforced(self):
         with patch.dict(os.environ, {'DAILY_USER_LIMIT': '2', 'DAILY_GLOBAL_LIMIT': '2'}):

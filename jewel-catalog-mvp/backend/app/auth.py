@@ -9,9 +9,16 @@ from dotenv import load_dotenv
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from firebase_admin import auth, credentials
+from google.auth.credentials import AnonymousCredentials
 
 load_dotenv(Path(__file__).resolve().parents[1] / '.env')
 bearer = HTTPBearer(auto_error=False)
+
+
+class EmulatorCredentials(credentials.Base):
+    """Demo-only auth verification never loads production Admin credentials."""
+    def get_credential(self):
+        return AnonymousCredentials()
 
 
 @dataclass(frozen=True)
@@ -21,6 +28,7 @@ class AuthUser:
     name: str = ''
     phone: str = ''
     email_verified: bool = False
+    providers: tuple[str, ...] = ()
 
 
 @lru_cache(maxsize=1)
@@ -30,12 +38,15 @@ def firebase_app():
         raise HTTPException(status_code=503, detail='Account sign-in is not configured yet.')
     if os.getenv('APP_ENV') == 'production' and os.getenv('FIREBASE_AUTH_EMULATOR_HOST'):
         raise HTTPException(status_code=503, detail='Authentication configuration is invalid.')
+    emulator = bool(os.getenv('FIREBASE_AUTH_EMULATOR_HOST'))
+    if emulator and not project_id.startswith('demo-'):
+        raise HTTPException(status_code=503, detail='Use a demo project for local authentication tests.')
     try:
         return firebase_admin.get_app('jewel-studio')
     except ValueError:
         try:
             return firebase_admin.initialize_app(
-                credentials.ApplicationDefault(), {'projectId': project_id},
+                EmulatorCredentials() if emulator else credentials.ApplicationDefault(), {'projectId': project_id},
                 name='jewel-studio',
             )
         except Exception:
@@ -61,6 +72,7 @@ def require_user(token: HTTPAuthorizationCredentials | None = Depends(bearer)) -
         uid=uid, email=claims.get('email') or '', name=claims.get('name') or '',
         phone=claims.get('phone_number') or '',
         email_verified=claims.get('email_verified') is True,
+        providers=tuple((claims.get('firebase') or {}).get('identities', {}).keys()),
     )
 
 

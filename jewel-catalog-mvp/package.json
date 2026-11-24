@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:free": "python scripts/free_test.py",
+    "dev:test-images": "python scripts/free_test.py --real-images",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },

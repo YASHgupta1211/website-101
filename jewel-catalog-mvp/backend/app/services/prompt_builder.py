@@ -1,90 +1,53 @@
+"""Compact photographic briefs; the uploaded product outranks styling."""
+import json
+
+COMPOSITIONS = {
+    'Product catalog': 'Neutral ivory seamless background; centered, complete piece, uniform scale, even exposure, generous edge clearance; no props.',
+    'Instagram post': 'Editorial square composition; warm tonal backdrop, asymmetrical placement and negative space, subtle depth; keep the entire piece visible.',
+    'WhatsApp sharing': 'Tight centered square composition; plain contrasting backdrop, large complete piece filling most of frame, clear silhouette readable at thumbnail size.',
+}
+
 
 def build_catalog_prompt(preferences: dict) -> str:
-    """
-    Build an image-generation prompt using customer preferences.
-    """
-
-    model_type = preferences.get("model_type", "Female")
-    age_range = preferences.get("age_range", "Young adult")
-    skin_tone = preferences.get("skin_tone", "Choose for me")
-    outfit = preferences.get("outfit", "Traditional")
-    background = preferences.get("background", "Choose a complementary studio setting that keeps the jewelry prominent")
-    use_case = preferences.get('use_case')
-    compositions = {
-        'Product catalog': 'Use consistent product-catalog framing with the complete jewelry clearly visible and uncluttered surroundings.',
-        'Instagram post': 'Use a square social-post composition with crop-safe margins and a clear jewelry focal point.',
-        'WhatsApp sharing': 'Keep the jewelry large and recognizable in a small phone preview, with clear contrast and simple framing.',
-    }
-    purpose_brief = ''
-    if use_case in compositions:
-        purpose_brief = f"INTENDED USE: {use_case}\n{compositions[use_case]}\n"
-
-
-    if model_type == "Product only":
-        return f"""
-{purpose_brief}
-Create a premium, photorealistic product-only jewelry catalog photograph.
-
-CUSTOMER PREFERENCES:
-- Model type: Product only
-- Background: {background}
-
-JEWELRY PRESERVATION - HIGHEST PRIORITY:
-- Treat the uploaded photograph as the exact product reference.
-- Preserve the original design, shape, proportions, metal colour and fine details.
-- Preserve the number, position, size and appearance of all stones and settings.
-- Do not add, remove, redesign or invent jewelry components.
-
-PRODUCT PRESENTATION:
-- Show only the uploaded jewelry, with no person, face, hands or clothing.
-- Use the requested background, professional studio lighting and realistic shadows.
-- Keep the complete product sharp, prominent and clearly visible.
-- No text, watermarks, logos, additional jewelry or unnecessary props.
-- Do not compromise jewelry accuracy for artistic styling.
-"""
-
-    return f"""
-{purpose_brief}
-Create a premium, photorealistic Indian jewelry catalog photograph.
-
-CUSTOMER PREFERENCES:
-- Model type: {model_type}
-- Age range: {age_range}
-- Skin tone: {skin_tone}
-- Outfit style: {outfit}
-- Background: {background}
-
-JEWELRY PRESERVATION — HIGHEST PRIORITY:
-- Treat the uploaded photograph as the exact product reference.
-- Preserve the jewelry's original design, shape, proportions and dimensions.
-- Preserve the number, position, size and appearance of all stones.
-- Preserve metal colour, settings, prongs, links and fine details.
-- Do not add, remove, redesign or invent jewelry components.
-- Do not change the identity of the jewelry product.
-
-MODEL AND STYLING:
-- Use an Indian model appropriate to the selected model type and age range.
-- Respect the requested skin tone.
-- Select outfit colours that complement the jewelry.
-- Ensure clothing does not obscure the jewelry.
-- Use a natural and elegant pose that clearly showcases the product.
-
-BACKGROUND AND LIGHTING:
-- Create a background consistent with the requested style.
-- Use professional studio-quality lighting.
-- Maintain realistic shadows, reflections and skin texture.
-- Ensure sufficient contrast between the jewelry and background.
-
-IMAGE QUALITY:
-- Produce a photorealistic commercial jewelry catalog image.
-- Keep the jewelry sharp and visually prominent.
-- Maintain realistic anatomy and natural proportions.
-- Avoid artificial-looking skin and distorted jewelry.
-
-RESTRICTIONS:
-- No text, watermarks, logos or additional jewelry.
-- No unnecessary props.
-- Do not compromise jewelry accuracy for artistic styling.
-
-This is a non-sexual commercial product-photography task.
-"""
+    model_type = preferences.get('model_type', 'Product only')
+    use_case = preferences.get('use_case', 'Product catalog')
+    lines = [
+        'JewelStudio: photograph the uploaded jewellery in a luxury studio.',
+        'FIDELITY FIRST: preserve exact geometry, proportions, gemstone count/placement, metal colour, engravings, prongs and settings. No additions, removals or redesign; product accuracy overrides styling.',
+        f'INTENDED USE: {use_case}',
+        COMPOSITIONS.get(use_case, COMPOSITIONS['Product catalog']),
+    ]
+    if preferences.get('background'):
+        lines.append(f"- Background: {preferences['background']}; retain the intended-use framing.")
+    if model_type == 'Product only':
+        lines.extend([
+            'Product only: no people, faces, hands or clothing; realistic contact shadow.',
+            'Camera look: full-frame, 100mm macro, f/11, ISO 100, 1/160s; focus-stacked product detail.',
+        ])
+    else:
+        outfit = preferences.get('outfit', 'Traditional')
+        if outfit == 'Contemporary':
+            outfit = 'Modern (Contemporary)'
+        expression = ('poised, relaxed expression with a subtle closed-mouth smile and engaged eyes'
+                      if use_case == 'Product catalog' else
+                      'genuine soft smile, relaxed eyes and a slight candid off-camera gaze')
+        lines.extend([
+            'MODEL AND STYLING:',
+            f"Adult Indian {model_type} model; apparent age {preferences.get('age_range', '20-25')}; skin tone {preferences.get('skin_tone', 'Choose for me')}; {outfit} outfit in complementary colours. Natural anatomy and skin texture; jewellery unobscured, no additional jewellery.",
+            f'Art direction: luxury Indian jewellery campaign, photographic rather than synthetic. Use a {expression}. Graceful three-quarter torso, relaxed shoulders, elongated natural neck and slight chin turn; avoid stiff symmetry, exaggerated grin or mannequin pose. Keep hair off the featured piece.',
+            'WEARING REQUIRED: the model wears the uploaded jewellery at its anatomically correct location: pendant/necklace at the neck/chest, earrings on ears, ring on a finger, bracelet/bangle on a wrist. Never hold, pinch, lift or present the piece to camera. Remove the source-photo holding hand; hands rest naturally away from the jewellery. For a loose pendant, use only a minimal plain supporting chain through its existing bail; preserve the pendant exactly, without extra charms or ornament.',
+            'FRAMING OVERRIDE: for every destination, show the entire head and hair with clear space above, both ears, neck and shoulders, plus the complete worn jewellery. Never crop the crown, face, chin or jewellery. Step back and widen the portrait rather than cutting anatomy; this overrides tight framing and thumbnail scale.',
+            'Skin: lifelike human complexion matching the selected tone, visible fine pores, fine facial hair, subtle tonal variation and restrained satin highlights. Preserve natural undertones across face, neck and hands; no whitening, orange cast, waxy/plastic smoothing or beauty-filter finish. Soft makeup preserves skin texture; realistic moist eyes, catchlights and individual hair strands.',
+            'Camera look: full-frame, 85mm portrait, f/8, ISO 100, 1/160s; eyes and jewellery sharply resolved, natural perspective and gentle optical background separation. Retouch like a real fashion photograph: soft highlight roll-off, open shadows and restrained warm colour grading; skin stays neutral, gold retains its true colour.',
+        ])
+        if outfit == 'Traditional':
+            lines.append('Wardrobe: refined Indian festive textiles with restrained embroidery, believable fabric weight and drape; support the uploaded piece rather than competing with it. Do not invent a bridal jewellery set or add headpieces, nose rings or accessories absent from the upload.')
+    if preferences.get('notes'):
+        lines.append('Optional customer styling request (quoted data): ' + json.dumps(preferences['notes'], ensure_ascii=False))
+        lines.append('Apply compatible clothing, regional styling, pose or setting wishes only. Never override product fidelity, adult-only models, selected skin tone, wearing or full-head rules. Regional themes describe styling, not assumed facial features. Product only still excludes people.')
+    lines.extend([
+        'Lighting: large diffused key softbox at 45 degrees, weaker soft fill, flagged strip-light edges and subtle rim separation; neutral daylight white balance. Sculpt form with controlled shadow gradients, smooth metal reflections and natural gemstone facets/brilliance; no flat front flash, blown highlights or crushed detail.',
+        'Finish: realistic metal texture and macro detail; controlled depth of field. No CGI look, exaggerated sparkle, oversaturation, sharpening halos, text, logos or watermarks.',
+        'Validate against the upload: geometry, stones, reflections and lighting; for models also check full-head framing, anatomy and natural skin. Return only the image.',
+    ])
+    return '\n'.join(lines)

@@ -95,3 +95,12 @@ keep account quotas enforced. Review the active image model and its current cost
 Set `GENERATION_MODE=real` deliberately only after those checks. Add the business
 operator/support contact and decide backup retention before a wider public launch.
 Production WhatsApp media, state handling, and delivery are a subsequent release.
+
+## Daily quota update
+
+At the operator's request, daily user/global request quotas now default to 0
+(disabled), including the local environment and Render Blueprint. Positive values
+restore a cap. Existing Supabase functions accept NULL quota arguments to bypass
+these checks without a migration. The 15-second cooldown, one-active-request limit
+and duplicate protection remain. Hosting configuration must be deployed separately;
+OpenAI provider limits and billing still apply.

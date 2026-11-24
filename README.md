@@ -2,31 +2,30 @@
 
 A jewelry catalog-image studio built with React, TypeScript, and FastAPI. Sellers upload a product photo, answer guided styling questions, and request a new image using their original photo, preset instructions, and preferences.
 
-The product is intended for both the website and WhatsApp. The current website works with a mock generation pipeline; the WhatsApp conversation is a development mock.
+The website includes image generation, private credits, owner-managed catalogs and shop-specific customer web apps. WhatsApp conversation handling remains a development mock.
 
-**Current generation mode:** mock. Requests save an assembled prompt, not an AI-generated image. The decorative hero photograph is an editorial concept, not a demonstrated customer result.
+**Default generation mode:** mock. Real generation must be deliberately enabled with provider credentials; mock requests save a prompt without creating an image. Styling examples are labelled separately from customer results.
 
 ## Current outlook
 
 | Area | Implemented | Still needed |
 | --- | --- | --- |
-| Website | Public landing page, protected dashboard, responsive studio UI | Production hosting and domain |
-| Accounts | Google, passwordless email-link, phone-code signup/sign-in; account profile | Configure a real Firebase project and verify provider delivery |
+| Website | Landing page, protected studio, shop-management tools and customer catalogs/PWA shell | Public HTTPS hosting, domain and device installation checks |
+| Accounts | Google/phone linking, phone-gated owner credits, customer phone signup and account profiles | Production popup/reCAPTCHA/SMS delivery verification |
 | Catalog flow | Upload validation, guided preferences, confirmation, job tracking, comparison/download UI | Enable and evaluate real image generation |
-| Privacy | Verified tokens, owner-scoped jobs/files, account-owned history | Retention/deletion policy and operational controls |
-| Reliability | SQLite/Supabase records, atomic quotas, leased jobs, deletion/retention | Cloud SQL 002 activation, hosted verification, monetary spending limits, backups |
+| Privacy | Verified tokens, tenant-scoped catalogs/leads, consent, private images and generation retention | Operator account/catalog removal process and public-launch policy review |
+| Reliability | SQLite/Supabase records, atomic credits, leased jobs, deletion/retention | Hosted verification, monetary spending limits and operational backups |
 | WhatsApp | Signed webhook verification and authenticated mock conversation | Live media handling, conversation flow, result delivery, onboarding |
 
-The code is a development prototype, not a deployed public service. Authentication
-has been exercised with Firebase's local emulator; image generation remains in
-mock mode. Configure Firebase first, then validate the real generation pipeline
-before inviting everyday users.
+The app is under development; public hosting, provider delivery and real-device
+installation still require verification. See the [business-suite guide](jewel-catalog-mvp/docs/BUSINESS_SUITE.md)
+for owner onboarding, sharing catalogs, customer leads and deployment requirements.
 
 ## Features
 
 - JPEG, PNG, and WebP uploads up to 10 MB, with server-side image validation and PNG normalization.
 - Product-only photography or female/male adult models.
-- Background presets, plus model age, skin tone, outfit, and scene choices where relevant.
+- Model age, skin tone, outfit, intended image use and optional extra wishes.
 - A confirmation step before submitting a generation request.
 - Job progress, explicit mock completion, readable errors, and connection recovery.
 - Original/result comparison and PNG downloads for completed real generations.
@@ -35,7 +34,17 @@ before inviting everyday users.
 - A responsive ivory, olive, and gold studio interface with custom icons and editorial artwork.
 - WhatsApp webhook verification, signature validation, and a guided mock conversation.
 
-Profiles belong to authenticated accounts; job creation and history require verified email or phone ownership. Job status, originals, and results require authenticated owner access. Existing anonymous jobs are preserved but are not automatically assigned to a new account.
+Profiles belong to authenticated accounts. New studio owners require linked Google, a verified phone and shop onboarding; legacy owner access and balances are preserved. Customer accounts cannot generate images or claim owner credits. Job status, originals, and results require authenticated owner access. Existing anonymous jobs are preserved but are not automatically assigned to a new account.
+
+## Shop and customer tools
+
+Owners use `/business` to set up a branded shop, `/business/catalog` to publish
+completed generated images and collections, and `/business/customers` for private
+customer leads and callback requests. Customers browse `/shop/{slug}/` freely and
+verify their phone to save favourites or request contact. QR sharing and optional
+home-screen installation are included during beta. `/wallet` and `/plans` show
+credits and planned launch offers; checkout remains disabled. Platform leads at
+`/admin/leads` require an explicit backend administrator UID allowlist.
 
 ## Requirements
 

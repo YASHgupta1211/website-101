@@ -3,6 +3,8 @@ import {
   type DragEvent,
   type FormEvent,
   useEffect,
+  lazy,
+  Suspense,
   useRef,
   useState,
 } from 'react'
@@ -10,6 +12,11 @@ import { SiteHeader, SiteFooter } from './SiteChrome'
 import { useAuth } from './AuthContext'
 import { AuthPage } from './AuthPage'
 import { apiFetch } from './api'
+import { WalletPage, PlansPage } from './WalletPage'
+import { AddToShop } from './AddToShop'
+const BusinessPage = lazy(() => import('./BusinessPage').then(module => ({ default: module.BusinessPage })))
+const Storefront = lazy(() => import('./Storefront').then(module => ({ default: module.Storefront })))
+function BusinessView() { return <Suspense fallback={<p role="status">Opening your shop tools...</p>}><BusinessPage /></Suspense> }
 
 type ModelType = 'Product only' | 'Female' | 'Male'
 type Preferences = {
@@ -19,6 +26,7 @@ type Preferences = {
   age_range: string
   skin_tone: string
   outfit: string
+  notes?: string
 }
 type JobStatus = 'received' | 'queued' | 'processing' | 'completed' | 'failed' | 'mock_completed'
 type SavedJob = {
@@ -42,7 +50,7 @@ const STATUS_LABELS: Record<JobStatus, string> = {
   completed: 'Ready', failed: 'Generation failed', mock_completed: 'Preview mode complete',
 }
 const DEFAULT_PREFERENCES: Preferences = {
-  model_type: 'Product only', use_case: 'Product catalog', age_range: 'Young adult',
+  model_type: 'Product only', use_case: 'Product catalog', age_range: '20-25',
   skin_tone: 'Choose for me', outfit: 'Traditional',
 }
 
@@ -101,6 +109,7 @@ function PreferenceSummary({ preferences }: { preferences: Preferences }) {
         <div><dt>Skin tone</dt><dd>{preferences.skin_tone}</dd></div>
         <div><dt>Outfit</dt><dd>{preferences.outfit}</dd></div>
       </>}
+      {preferences.notes && <div><dt>Your wishes</dt><dd>{preferences.notes}</dd></div>}
     </dl>
   )
 }
@@ -118,8 +127,32 @@ function SelectField({ label, value, options, onChange, disabled = false }: {
   )
 }
 
+function ExtraWishes({ value, onSave, modelType, disabled }: { value: string; onSave: (value: string) => void; modelType: ModelType; disabled: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [draft, setDraft] = useState(value)
+  const suggestions = modelType === 'Product only'
+    ? ['A plain cream background', 'Soft light with gentle shadows', 'A festive red backdrop']
+    : modelType === 'Female'
+      ? ['Bengali bridal styling with a red-and-white sari', 'Tamil festive styling with a silk sari and jasmine flowers', 'Kerala festive styling with a cream-and-gold sari', 'A graceful pose with a natural smile']
+      : ['Bengali festive styling with a kurta', 'Tamil festive styling with a silk shirt and veshti', 'Kerala festive styling with a cream-and-gold mundu', 'A relaxed pose with a natural smile']
+  return <div className="extra-wishes">
+    <button type="button" className="text-button" disabled={disabled} aria-haspopup="dialog" onClick={() => { setDraft(value); dialog.current?.showModal() }}>{value ? 'Edit your extra wishes' : '+ Add extra wishes (optional)'}</button>
+    <p className="field-help">{value || 'Want a regional look, a special colour or a different pose? Tell us here.'}</p>
+    <dialog ref={dialog} className="profile-dialog wishes-dialog" aria-labelledby="wishes-title" aria-describedby="wishes-help">
+      <div className="profile-dialog-heading"><h2 id="wishes-title">Tell us what you would like</h2><button type="button" className="text-button" onClick={() => dialog.current?.close()}>Cancel</button></div>
+      <p id="wishes-help">Describe the outfit, regional style, colours, pose or setting. Your jewellery stays the same. Leave this blank if you have no extra wishes.</p>
+      <p className="wishes-label">Try an idea below, then make it your own:</p>
+      <div className="wishes-suggestions">{suggestions.map(idea => <button type="button" key={idea} onClick={() => setDraft(current => (current ? `${current}; ${idea}` : idea).slice(0, 400))}>{idea}</button>)}</div>
+      <label className="wishes-label" htmlFor="wishes-input">Your wishes</label>
+      <textarea autoFocus id="wishes-input" value={draft} maxLength={400} rows={5} placeholder="For example: a South Indian festive look, soft light and a gentle smile." onChange={event => setDraft(event.target.value)} />
+      <p className="field-help">{draft.length}/400 characters. Ask for styling, not changes to the jewellery.</p>
+      <div className="history-preview-actions"><button type="button" className="text-button" onClick={() => setDraft('')}>Clear text</button><button type="button" className="primary-button" onClick={() => { onSave(draft.trim()); dialog.current?.close() }}>Save wishes</button></div>
+    </dialog>
+  </div>
+}
+
 function StudioPage() {
-  const { profile } = useAuth()
+  const { profile, wallet, walletError, refreshWallet } = useAuth()
   const inputRef = useRef<HTMLInputElement>(null)
   const reviewRef = useRef<HTMLDivElement>(null)
   const resultRef = useRef<HTMLDivElement>(null)
@@ -130,6 +163,9 @@ function StudioPage() {
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFERENCES)
   const [history, setHistory] = useState<SavedJob[]>([])
   const [selectedId, setSelectedId] = useState('')
+  const [catalogJob, setCatalogJob] = useState<SavedJob | null>(null)
+  const [previewId, setPreviewId] = useState('')
+  const historyDialog = useRef<HTMLDialogElement>(null)
   const [reviewing, setReviewing] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -142,8 +178,22 @@ function StudioPage() {
   const [recheck, setRecheck] = useState(0)
   const [downloading, setDownloading] = useState(false)
   const selectedJob = history.find(job => job.id === selectedId)
+  const previewJob = history.find(job => job.id === previewId)
+  const trackedId = previewId || selectedId
   const hasModel = preferences.model_type !== 'Product only'
   const previewStyle = BACKGROUNDS.find(item => item.label === selectedJob?.preferences.background)?.key || 'ivory'
+
+  useEffect(() => {
+    const dialog = historyDialog.current
+    if (!previewId || !dialog) return
+    dialog.showModal()
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      dialog.close()
+      document.body.style.overflow = previousOverflow
+    }
+  }, [previewId])
 
   useEffect(() => () => { if (source?.url) URL.revokeObjectURL(source.url) }, [source?.url])
   useEffect(() => () => uploadController.current?.abort(), [])
@@ -174,7 +224,7 @@ function StudioPage() {
   useEffect(() => {
     setTrackingError('')
     setMediaError('')
-    if (!selectedId) return
+    if (!trackedId) return
     const controller = new AbortController()
     let disposed = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -185,7 +235,7 @@ function StudioPage() {
 
     async function poll() {
       try {
-        const response = await apiFetch(`/jobs/${selectedId}`, { signal: controller.signal })
+        const response = await apiFetch(`/jobs/${trackedId}`, { signal: controller.signal })
         if (!response.ok) {
           throw new Error(response.status === 404
             ? 'This request is no longer available. Choose a photo to create a new one.'
@@ -195,9 +245,9 @@ function StudioPage() {
         if (!Object.hasOwn(STATUS_LABELS, job.status)) throw new Error('The request status could not be read. Please check again.')
         if (disposed || controller.signal.aborted) return
         const status = job.status as JobStatus
-        setHistory(items => items.map(item => item.id === selectedId && item.status !== status ? { ...item, status } : item))
+        setHistory(items => items.map(item => item.id === trackedId && item.status !== status ? { ...item, status } : item))
         if (isPending(status)) timer = setTimeout(poll, 2000)
-        else clearTimeout(deadline)
+        else { clearTimeout(deadline); void refreshWallet() }
       } catch (err) {
         if (disposed || controller.signal.aborted) return
         clearTimeout(deadline)
@@ -212,7 +262,7 @@ function StudioPage() {
       clearTimeout(timer)
       clearTimeout(deadline)
     }
-  }, [selectedId, recheck])
+  }, [trackedId, recheck, refreshWallet])
 
   function updatePreference(key: keyof Preferences, value: string) {
     setPreferences(current => ({ ...current, [key]: value }))
@@ -264,17 +314,19 @@ function StudioPage() {
       const formData = new FormData()
       formData.append('image', source.file)
       const requestPreferences = hasModel ? preferences : {
-        model_type: preferences.model_type, use_case: preferences.use_case || 'Product catalog',
+        model_type: preferences.model_type, use_case: preferences.use_case || 'Product catalog', notes: preferences.notes || '',
       }
       formData.append('preferences', JSON.stringify(requestPreferences))
       const response = await apiFetch(`/jobs`, { method: 'POST', headers: { 'Idempotency-Key': requestKey.current }, body: formData, signal: controller.signal })
       if (!response.ok) {
+        if (response.status === 402) void refreshWallet()
         const body = await response.json().catch(() => null)
         throw new Error(typeof body?.detail === 'string' ? body.detail
           : response.status === 422 ? 'Check your preferences and choose a supported image.'
             : 'Your upload could not be accepted. Please try again shortly.')
       }
       const job = await response.json() as { job_id: string }
+      void refreshWallet()
       if (!/^[\da-f-]{36}$/i.test(job.job_id)) throw new Error('The upload response was incomplete. Please check your connection.')
       const saved: SavedJob = {
         id: job.job_id, filename: source.file.name, createdAt: Date.now(),
@@ -316,12 +368,12 @@ function StudioPage() {
     }
   }
 
-  async function downloadOutput() {
-    if (!selectedJob || selectedJob.status !== 'completed' || downloading) return
+  async function downloadOutput(job = selectedJob) {
+    if (!job || job.status !== 'completed' || downloading) return
     setDownloading(true)
     setMediaError('')
     try {
-      const response = await apiFetch(`/jobs/${selectedJob.id}/result`)
+      const response = await apiFetch(`/jobs/${job.id}/result`)
       if (!response.ok) throw new Error('The image could not be downloaded. Please try again.')
       const url = URL.createObjectURL(await response.blob())
       const link = document.createElement('a')
@@ -377,7 +429,7 @@ function StudioPage() {
                 <strong>Drop your jewelry photo here</strong><span>Use a clear photo with the whole piece visible.</span>
                 <button type="button" className="secondary-button" onClick={() => inputRef.current?.click()}>Choose your photo <span aria-hidden="true">+</span></button>
               </>}
-              <small>JPG, PNG, WebP · Up to 10 MB</small>
+              <small>JPG, PNG, WebP Â· Up to 10 MB</small>
               <input ref={inputRef} type="file" aria-label="Upload jewelry photo" accept="image/jpeg,image/png,image/webp" onChange={onFileChange} hidden />
             </div>
             <div className="guided-question-intro"><h3>Your five styling choices</h3><p>Choose the presentation, model age, skin tone, outfit, and intended image use.</p></div>
@@ -389,7 +441,7 @@ function StudioPage() {
                     <input type="radio" name="model_type" value={mode} checked={preferences.model_type === mode} onChange={() => updatePreference('model_type', mode)} />
                     <StudioIcon name={mode === 'Product only' ? 'gem' : 'person'} />
                     <span className="mode-title">{mode === 'Product only' ? mode : `${mode} model`}</span>
-                    <small>{mode === 'Product only' ? 'The piece, in focus' : mode === 'Female' ? 'A feminine perspective' : 'A masculine perspective'}</small>
+                    <small>{mode === 'Product only' ? 'The piece, in focus' : mode === 'Female' ? 'Worn by a female model' : 'Worn by a male model'}</small>
                     <span className="selection-mark"><StudioIcon name="check" /></span>
                   </label>
                 ))}
@@ -397,31 +449,34 @@ function StudioPage() {
             </fieldset>
             {!hasModel && <p className="model-question-help">Product-only photos use your presentation and image-use choices. Select Female or Male above to enable the three model questions.</p>}
             <div className="guided-fields">
-              <SelectField label="What age should the model appear?" value={preferences.age_range} options={['Young adult', 'Mature adult']} disabled={!hasModel} onChange={value => updatePreference('age_range', value)} />
+              <SelectField label="What age should the model appear?" value={preferences.age_range} options={['20-25', '25-30', '30-35', '35-40', '40-45', '45-50', '50-55', '55-60', '60+']} disabled={!hasModel} onChange={value => updatePreference('age_range', value)} />
               <SelectField label="Which skin tone do you prefer?" value={preferences.skin_tone} options={['Choose for me', 'Fair', 'Light-medium', 'Medium', 'Deep']} disabled={!hasModel} onChange={value => updatePreference('skin_tone', value)} />
-              <SelectField label="What outfit style do you prefer?" value={preferences.outfit} options={['Traditional', 'Contemporary', 'Formal']} disabled={!hasModel} onChange={value => updatePreference('outfit', value)} />
+              <SelectField label="What outfit style do you prefer?" value={preferences.outfit} options={['Traditional', 'Modern', 'Formal']} disabled={!hasModel} onChange={value => updatePreference('outfit', value)} />
             </div>
             <div className="field-block">
               <SelectField label="Where will you use this image?" value={preferences.use_case || 'Product catalog'} options={['Product catalog', 'Instagram post', 'WhatsApp sharing']} onChange={value => updatePreference('use_case', value)} />
-              <p className="field-help">This guides framing and composition for where your customers will see it.</p>
+              <p className="field-help">Catalog: neutral, complete view. Instagram: editorial styling and breathing room. WhatsApp: close framing and clear phone-preview contrast. All exports are square PNGs.</p>
             </div>
           </fieldset>
+          <ExtraWishes value={preferences.notes || ''} modelType={preferences.model_type} disabled={submitting} onSave={value => updatePreference('notes', value)} />
+          <p className="credit-cost">1 image uses 1 credit. {wallet ? <a href="/wallet">{wallet.balance} credits available</a> : <a href="/wallet">Check your wallet</a>}. Failed requests return the credit. Mock previews are free.</p>
+          {walletError && <p className="field-help">{walletError} <a href="/wallet">Open wallet</a></p>}
           {error && <p className="error-message" role="alert">{error}</p>}
           {reviewing ? <div className="review-card" ref={reviewRef} tabIndex={-1}>
             <h3>Review your image request</h3>
             <p className="review-filename">{source?.file.name}</p>
             <PreferenceSummary preferences={preferences} />
             <p className="field-help">Check these choices before starting generation.</p>
-            <button type="button" className="primary-button" disabled={submitting} onClick={generatePreview}>{submitting ? 'Uploading photo…' : 'Confirm & generate'}</button>
+            <button type="button" className="primary-button" disabled={submitting} onClick={generatePreview}>{submitting ? 'Uploading photoâ€¦' : 'Confirm & generate'}</button>
             <button type="button" className="text-button edit-button" disabled={submitting} onClick={() => setReviewing(false)}>Back to editing</button>
-          </div> : <button type="submit" className="primary-button" disabled={!source || submitting}>Review image request <span aria-hidden="true">→</span></button>}
+          </div> : <button type="submit" className="primary-button" disabled={!source || submitting}>Review image request <span aria-hidden="true">â†’</span></button>}
           <p className="prototype-note">One photo, one catalog image. Check jewelry details before publishing your result.</p>
         </form>
         <div className="panel result-panel" ref={resultRef} tabIndex={-1}>
           <div className="panel-heading"><div><span className="step">02</span><h2>The preview</h2></div></div>
           <div className="job-progress" role="status" aria-live="polite">
             {selectedJob && isPending(selectedJob.status) && !trackingError && <span className="spinner" />}
-            <strong>{selectedJob ? STATUS_LABELS[selectedJob.status] : 'A new perspective awaits'}</strong>
+            <strong>{selectedJob ? STATUS_LABELS[selectedJob.status] : 'Your image will appear here'}</strong>
             {selectedJob && <span>{new Date(selectedJob.createdAt).toLocaleString()}</span>}
           </div>
           {trackingError && <div className="tracking-notice" role="alert"><p>{trackingError}</p><button type="button" className="secondary-button" onClick={() => setRecheck(value => value + 1)}>Check status again</button></div>}
@@ -451,16 +506,33 @@ function StudioPage() {
           {selectedJob && !isPending(selectedJob.status) && <div className="delete-request">
             {confirmDelete ? <><p>Delete this request and its photos? This removes it from your account.</p><button type="button" className="secondary-button" disabled={deleting} onClick={deleteSelectedRequest}>{deleting ? 'Deleting...' : 'Confirm deletion'}</button><button type="button" className="text-button" onClick={() => setConfirmDelete(false)} disabled={deleting}>Keep request</button></> : <button type="button" className="text-button" onClick={() => setConfirmDelete(true)}>Delete this request</button>}
           </div>}
-          {selectedJob && <div className="request-details"><h3>Request details</h3><PreferenceSummary preferences={selectedJob.preferences} /><details><summary>Tracking reference</summary><code>{selectedJob.id}</code></details></div>}
-          <div className="result-footer"><div><strong>{selectedJob?.status === 'completed' ? 'Compare the details before use' : 'Your jewelry stays the focus'}</strong><span>{selectedJob?.status === 'completed' ? 'Check stones, settings, shape, and metal color.' : 'Your result will appear above when ready.'}</span></div><button type="button" className="download-button" disabled={selectedJob?.status !== 'completed' || downloading} onClick={downloadOutput}>{downloading ? 'Downloading…' : 'Download PNG'}</button></div>
+          {selectedJob && <div className="request-details"><h3>Request details</h3><PreferenceSummary preferences={selectedJob.preferences} /><details><summary>Request ID</summary><code>{selectedJob.id}</code></details></div>}
+          <div className="result-footer"><div><strong>{selectedJob?.status === 'completed' ? 'Compare the details before use' : 'Your jewellery comes first'}</strong><span>{selectedJob?.status === 'completed' ? 'Check stones, settings, shape, and metal color.' : 'Your result will appear above when ready.'}</span></div><button type="button" className="download-button" disabled={selectedJob?.status !== 'completed' || downloading} onClick={() => void downloadOutput()}>{downloading ? 'Downloadingâ€¦' : 'Download PNG'}</button></div>
+          {selectedJob?.status === 'completed' && <button type="button" className="primary-button add-to-shop-button" onClick={() => setCatalogJob(selectedJob)}>Add to my shop app</button>}
         </div>
       </section>
       <section className="panel history-panel" id="requests" aria-labelledby="history-heading">
         <div className="panel-heading"><div><span className="step">03</span><h2 id="history-heading">Recent requests</h2></div><span className="subtle-label">Your account</span></div>
         <p className="field-help">Your latest 12 requests are saved in your account. Select one to check its status or view its image.</p>
-        {history.length === 0 && <p className="history-empty">Your requests will appear here after you create your first brief.</p>}
-        <div className="history-list">{history.map(job => <button type="button" className={`history-item ${selectedId === job.id ? 'selected' : ''}`} key={job.id} aria-pressed={selectedId === job.id} disabled={submitting} onClick={() => { setConfirmDelete(false); setSelectedId(job.id); setRecheck(value => value + 1) }}><span><strong>{job.filename}</strong><small>{job.preferences.model_type} · {job.preferences.background} · {new Date(job.createdAt).toLocaleDateString()}</small></span><span className="history-status">{STATUS_LABELS[job.status]}</span></button>)}</div>
+        {history.length === 0 && <p className="history-empty">Your requests will appear here after you make your first image request.</p>}
+        <div className="history-list">{history.map(job => <button type="button" className={`history-item ${selectedId === job.id ? 'selected' : ''}`} key={job.id} aria-pressed={selectedId === job.id} disabled={submitting} aria-haspopup="dialog" onClick={() => { setMediaError(''); setPreviewId(job.id); setRecheck(value => value + 1) }}><span><strong>{job.filename}</strong><small>{job.preferences.model_type} Â· {job.preferences.background} Â· {new Date(job.createdAt).toLocaleDateString()}</small></span><span className="history-status">{STATUS_LABELS[job.status]}</span></button>)}</div>
       </section>
+      <dialog ref={historyDialog} className="history-preview-dialog" aria-labelledby="history-preview-title" onClose={() => setPreviewId('')} onClick={event => { if (event.target === event.currentTarget) historyDialog.current?.close() }}>
+        {previewJob && <>
+          <div className="profile-dialog-heading"><div><span className="eyebrow">Request preview</span><h2 id="history-preview-title">{previewJob.filename}</h2></div><button type="button" className="text-button" autoFocus onClick={() => historyDialog.current?.close()}>Close</button></div>
+          <p>{STATUS_LABELS[previewJob.status]} | {new Date(previewJob.createdAt).toLocaleString()}</p>
+          <div className="history-preview-images">
+            <figure><figcaption>Original photo</figcaption><PrivateImage path={`/jobs/${previewJob.id}/source`} reload={recheck} alt="Original jewellery photo" onError={() => setMediaError('The original photo could not be loaded. Try loading the preview again.')} /></figure>
+            <figure><figcaption>Catalog image</figcaption>{previewJob.status === 'completed'
+              ? <PrivateImage path={`/jobs/${previewJob.id}/result`} reload={recheck} alt="Generated jewellery image preview" onError={() => setMediaError('The result could not be loaded. Try loading the preview again.')} />
+              : <p role="status">{previewJob.status === 'mock_completed' ? 'Preview mode processed your brief; no image was generated.' : previewJob.status === 'failed' ? 'Generation failed. No image is available to download.' : 'Your image is still being processed. This preview will update when ready.'}</p>}</figure>
+          </div>
+          <PreferenceSummary preferences={previewJob.preferences} />
+          {(mediaError || trackingError) && <p className="error-message" role="alert">{mediaError || trackingError}</p>}
+          <div className="history-preview-actions"><button type="button" className="text-button" onClick={() => { setMediaError(''); setRecheck(value => value + 1) }}>Reload preview</button>{previewJob.status === 'completed' && <button type="button" className="primary-button" onClick={() => setCatalogJob(previewJob)}>Add to my shop app</button>}<button type="button" className="download-button" disabled={previewJob.status !== 'completed' || downloading} onClick={() => void downloadOutput(previewJob)}>{downloading ? 'Downloading...' : 'Download PNG'}</button></div>
+        </>}
+      </dialog>
+      {catalogJob && <AddToShop key={catalogJob.id} job={catalogJob} onClose={() => setCatalogJob(null)}><PrivateImage path={`/jobs/${catalogJob.id}/result`} reload={recheck} alt="Generated jewellery image to add to the shop" onError={() => setMediaError('Image preview is unavailable. Please reload the result.')} /></AddToShop>}
       {historyError && <p className="error-message" role="alert">{historyError} <button className="text-button" onClick={() => setHistoryReload(value => value + 1)}>Reload requests</button></p>}
         </div>
       </div>
@@ -469,51 +541,79 @@ function StudioPage() {
   )
 }
 
-function ReferencePhoto({ source, crop, alt, priority = false }: {
-  source: 'gallery' | 'styling'; crop: [number, number, number, number]; alt: string; priority?: boolean
-}) {
-  const [x, y, width, height] = crop
-  const dimensions = source === 'gallery' ? [1867, 762] : [1882, 846]
-  return <div className="reference-photo" style={{ aspectRatio: `${width} / ${height}` }}>
-    <img src={`/images/reference-jewelry-${source}.png`} alt={alt} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : 'auto'} style={{ width: `${dimensions[0] / width * 100}%`, height: `${dimensions[1] / height * 100}%`, left: `${-x / width * 100}%`, top: `${-y / height * 100}%` }} />
+function StylingPhoto({ index, alt, priority = false }: { index: number; alt: string; priority?: boolean }) {
+  const photos = [
+    [678, 487, 130, 8, 393, 458], [526, 453, 17, 0, 438, 438],
+    [552, 303, 53, 13, 436, 284], [325, 457, 28, 0, 258, 457],
+  ]
+  const [width, height, x, y, cropWidth, cropHeight] = photos[index - 1]
+  return <div className="reference-photo" style={{ aspectRatio: `${cropWidth} / ${cropHeight}` }}>
+    <img src={`/images/style-example-${index}.png`} alt={alt} loading={priority ? 'eager' : 'lazy'} style={{ width: `${width / cropWidth * 100}%`, height: `${height / cropHeight * 100}%`, left: `${-x / cropWidth * 100}%`, top: `${-y / cropHeight * 100}%` }} />
   </div>
 }
 
 function LandingPage() {
+  useEffect(() => {
+    function focusSection(hash: string, smooth: boolean) {
+      const section = document.getElementById(hash.slice(1))
+      if (!section) return
+      section.focus({ preventScroll: true })
+      section.scrollIntoView({ block: section.offsetHeight > window.innerHeight - 60 ? 'start' : 'center', behavior: smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' })
+    }
+    function navigate(event: MouseEvent) {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      const anchor = (event.target as Element).closest('a')
+      if (!anchor || anchor.target || anchor.hasAttribute('download')) return
+      const url = new URL(anchor.href)
+      if (url.origin !== window.location.origin || url.pathname !== '/' || !url.hash || !document.getElementById(url.hash.slice(1))) return
+      event.preventDefault()
+      window.history.pushState(null, '', url.hash)
+      focusSection(url.hash, true)
+    }
+    const onHash = () => focusSection(window.location.hash, false)
+    const frame = requestAnimationFrame(onHash)
+    document.addEventListener('click', navigate)
+    window.addEventListener('hashchange', onHash)
+    window.addEventListener('popstate', onHash)
+    return () => { cancelAnimationFrame(frame); document.removeEventListener('click', navigate); window.removeEventListener('hashchange', onHash); window.removeEventListener('popstate', onHash) }
+  }, [])
   return (
     <main className="app-shell landing-page">
       <SiteHeader />
       <section className="hero" id="top">
         <div className="hero-content">
-          <p className="eyebrow"><span /> A NEW PERSPECTIVE ON PRODUCT PHOTOGRAPHY</p>
-          <h1>Your jewelry.<br />Ready for<br />the catalog.</h1>
-          <p className="hero-copy">Upload your jewelry photo. Choose a product shot or an adult model, set the styling, and review your catalog image.</p>
-          <div className="hero-actions"><a className="hero-cta" href="/studio">Create a catalog image</a><a className="hero-link" href="#how-it-works">See how it works</a></div>
-          <div className="hero-footnote"><span className="mini-gem"><StudioIcon name="gem" /></span><p>Made for your craft.<br /><strong>Designed around every detail.</strong></p></div>
+          <p className="eyebrow"><span /> JEWELLERY PHOTOS, MADE SIMPLE</p>
+          <h1>Your jewellery.<br />A whole new<br />look.</h1>
+          <p className="hero-copy">Start with a photo of your piece. Choose a clean product photo or show it worn by a model. Make images for your catalog, Instagram or WhatsApp.</p>
+          <div className="hero-actions"><a className="hero-cta" href="/studio">Create an image</a><a className="hero-link" href="#how-it-works">See the 3 steps</a></div>
+          <div className="hero-footnote"><span className="mini-gem"><StudioIcon name="gem" /></span><p>Your piece comes first.<br /><strong>Check every detail before sharing.</strong></p></div>
         </div>
         <div className="hero-reference-mosaic">
-          <figure className="hero-model-reference"><ReferencePhoto source="gallery" crop={[485, 124, 408, 402]} alt="Bridal jewelry styled with a red outfit" priority /><figcaption>Model styling inspiration</figcaption></figure>
-          <figure className="hero-detail-reference"><ReferencePhoto source="styling" crop={[262, 455, 570, 304]} alt="Close-up of a gold and pink gemstone earring" /><figcaption>Every detail, in focus.</figcaption></figure>
+          <figure className="hero-model-reference"><StylingPhoto index={1} alt="Traditional red outfit with gold jewellery in warm light" priority /><figcaption>Traditional styling example</figcaption></figure>
+          <figure className="hero-detail-reference"><StylingPhoto index={2} alt="Smiling model wearing a gold necklace and earrings" priority /><figcaption>A natural smile. A closer look.</figcaption></figure>
         </div>
       </section>
-      <section className="studio-guide" id="how-it-works" aria-label="How it works">
-        <div className="guide-intro"><span className="eyebrow">FROM PHOTO TO FINISH</span><h2>From your photo<br />to a catalog image.</h2></div>
-        <div className="guide-item"><div><h3>Start with your piece</h3><p>One clear photo is all you need to begin.</p></div></div>
-        <div className="guide-item"><div><h3>Make it your own</h3><p>Choose the setting, styling, and mood.</p></div></div>
-        <div className="guide-item"><div><h3>Meet your new image</h3><p>Compare the details. Download your favorite.</p></div></div>
+      <section className="process-section" id="how-it-works" tabIndex={-1} aria-labelledby="process-heading">
+        <div className="process-heading"><p className="eyebrow">HOW IT WORKS</p><h2 id="process-heading">One photo. Three simple steps.</h2><p>For example, turn a necklace photo into an image of it being worn.</p></div>
+        <ol className="process-cards">
+          <li><div className="process-visual"><img className="process-example-photo" src="/images/example-jewellery-upload.webp" alt="Original gold jewellery set on a display" loading="lazy" /></div><div className="process-copy"><span className="process-number">01 / UPLOAD</span><h3>Add your jewellery photo</h3><p>Use a clear JPEG, PNG or WebP, up to 10 MB. Keep the whole piece in view.</p><p className="process-example">Example: this gold jewellery set on a display.</p></div></li>
+          <li><div className="process-visual process-choices" aria-label="Example image choices"><span className="choice-example">Female model</span><span className="choice-example">Age 25-30</span><span className="choice-example">Medium skin tone</span><span className="choice-example">Traditional outfit</span><span className="choice-example">Instagram post</span><small>Prefer no model? Choose Product only.</small></div><div className="process-copy"><span className="process-number">02 / CHOOSE</span><h3>Pick the look</h3><p>Choose a model or product-only photo, then where you want to share it.</p><p className="process-example">Example: a traditional look for Instagram.</p></div></li>
+          <li><div className="process-visual"><img className="process-example-photo" src="/images/example-model-result.png" alt="Example image of the jewellery worn with a cream sari" loading="lazy" /><span className="example-image-label">Example result</span></div><div className="process-copy"><span className="process-number">03 / CHECK & SAVE</span><h3>Preview, then download</h3><p>Review your choices and create. Compare the image with your photo, then save the PNG.</p><p className="process-example">Check the stones, shape and colour before sharing.</p></div></li>
+        </ol>
+        <div className="process-bottom"><p>Upload and result examples supplied by you. Check each result against your original photo. In preview mode, no new image is made.</p><a className="hero-cta" href="/studio">Try it with your photo</a></div>
       </section>
-
-      <section className="explore-section" id="gallery" aria-labelledby="gallery-heading">
-        <div className="section-heading"><div><p className="eyebrow">INSIDE THE STUDIO</p><h2 id="gallery-heading">Find the setting for your piece.</h2></div><a className="hero-link" href="/studio">Open the dashboard</a></div>
-        <p className="reference-gallery-note">Styling references supplied for this website.</p>
-        <div className="reference-gallery">
-          <figure><ReferencePhoto source="gallery" crop={[51, 124, 408, 376]} alt="Gold necklace and matching earrings on a dark display" /><figcaption><span>Statement sets</span><span>Contrast & detail</span></figcaption></figure>
-          <figure><ReferencePhoto source="gallery" crop={[918, 124, 408, 441]} alt="Detailed gold pendant against a clean ivory background" /><figcaption><span>Product portraits</span><span>Light & texture</span></figcaption></figure>
-          <figure><ReferencePhoto source="gallery" crop={[1352, 124, 408, 365]} alt="Gold infinity ring on a dark jewelry stand" /><figcaption><span>Everyday pieces</span><span>Shape & finish</span></figcaption></figure>
+      <section className="explore-section" id="gallery" tabIndex={-1} aria-labelledby="gallery-heading">
+        <div className="section-heading"><div><p className="eyebrow">FIND YOUR LOOK</p><h2 id="gallery-heading">Let your jewellery shine.</h2></div><a className="hero-link" href="/studio">Create your own image</a></div>
+        <p className="reference-gallery-note">Styling examples you shared. Your result will depend on your photo and choices.</p>
+        <div className="reference-gallery new-style-gallery">
+          <figure><StylingPhoto index={2} alt="Gold jewellery with a bright, natural smile" /><figcaption><span>Bright & natural</span><span>Soft light and a relaxed smile.</span></figcaption></figure>
+          <figure><StylingPhoto index={3} alt="Model in a red sari wearing gold jewellery against a dark backdrop" /><figcaption><span>Rich & traditional</span><span>Warm colours that let gold stand out.</span></figcaption></figure>
+          <figure><img className="gallery-result-photo" src="/images/example-model-result.png" alt="Gold jewellery worn with a cream silk sari" loading="lazy" /><figcaption><span>Simple & elegant</span><span>A clear view of your jewellery.</span></figcaption></figure>
         </div>
-        <div className="gallery-invitation"><p>Choose a product shot or style your piece on an adult model.</p><a className="hero-cta" href="/studio">Create your image brief</a></div>
+        <div className="gallery-invitation"><p>Your jewellery, worn by a model or shown on its own.</p><a className="hero-cta" href="/studio">Choose your look</a></div>
       </section>
-      <section className="pilot-section" id="access" aria-labelledby="access-heading"><div><p className="eyebrow">EARLY ACCESS</p><h2 id="access-heading">Try your first image brief.</h2><p>The studio currently processes photos and preferences in preview mode. Generated images will be available when live generation is enabled.</p></div><a className="hero-cta" href="/studio">Go to dashboard</a></section>
+      <aside className="small-style-example" aria-label="More styling ideas"><figure><StylingPhoto index={4} alt="Gold necklaces worn with a pink sari, shown at a smaller size" /><figcaption>Styling example</figcaption></figure><div><p className="eyebrow">ANOTHER LOOK TO TRY</p><h2>Soft colour. Warm gold.</h2><p>A pink sari and gentle light for a festive look.</p><a className="hero-link" href="/studio">Try your own style</a></div></aside>
+      <section className="pilot-section" id="access" aria-labelledby="access-heading"><div><p className="eyebrow">EARLY ACCESS</p><h2 id="access-heading">Start with one piece.</h2><p>Sign in to keep your photos and requests together. Image creation is available when the studio has live generation enabled.</p></div><a className="hero-cta" href="/studio">Open dashboard</a></section>
       <SiteFooter />
     </main>
   )
@@ -526,19 +626,32 @@ function PrivacyPage() {
     <h2>Image processing</h2><p>The current preview assembles an image brief in mock mode. When live generation is enabled, your photo and selected preferences are sent to the image-generation provider to produce a result.</p>
     <h2>Access and deletion</h2><p>Your photos and results are available through your signed-in account. Use Delete this request in the dashboard to remove a finished request from your account. Private-file cleanup runs periodically while the service is active. Shared files remain available to other requests that still use them.</p>
     <h2>Retention</h2><p>New preview requests are scheduled for removal after 30 days. Cleanup can be delayed while the free hosting service is asleep. Historical imports and backup copies are managed separately by the studio operator. For account deletion or questions about these copies, contact the person who invited you to the preview.</p>
+    <h2>Your shop and customer details</h2><p>Shop owners link Google and verify a phone number. We store their shop name, verified contact details and onboarding consent to manage the shop. Customers can browse without signing up. To save favourites or request a callback, customers verify a phone and agree to share their name and number with that shop and Jewel Studio. Shops can see only their own customers; authorised platform administrators can see platform leads. Promotional messages require a separate optional opt-in.</p>
+    <h2>Published catalogs</h2><p>Publishing a product creates a separate catalog image. Deleting a generation request or its history does not remove a published catalog image. Unpublish products and collections from Catalog, or unpublish your shop from My shop, to stop new public access. Images already downloaded by someone else cannot be recalled.</p>
+    <h2>Your credits</h2><p>New shop owners receive 10 welcome credits once, after Google and phone verification and shop setup. Customer signup does not receive credits. Existing balances are kept. We save your credit balance and activity in your account. Deleting an image does not delete this activity or return the credit for a completed image. For removal of shop, customer or account records, contact the shop or the person who invited you. These records stay until the operator processes removal; generation-history cleanup does not remove them.</p>
     <h2>Browser storage</h2><p>Firebase uses browser storage to keep you signed in. A pending email address may be kept in the current browser tab to finish email-link sign-in.</p>
     <a className="hero-cta" href="/studio">Open your dashboard</a>
   </article><SiteFooter /></main>
 }
 
 export default function App() {
-  const { user, loading, verified } = useAuth()
+  const { user, loading, verified, account, accountError, refreshAccount } = useAuth()
   const signIn = window.location.pathname.replace(/\/+$/, '') === '/signin'
   const studio = window.location.pathname.replace(/\/+$/, '') === '/studio'
+  const walletPage = window.location.pathname.replace(/\/+$/, '') === '/wallet'
+  const plansPage = window.location.pathname.replace(/\/+$/, '') === '/plans'
+  const business = window.location.pathname.startsWith('/business') || window.location.pathname === '/admin/leads'
+  const shopPage = window.location.pathname.startsWith('/shop/')
   useEffect(() => {
-    document.title = studio ? 'Create a catalog image | Jewel Studio' : 'Jewel Studio | Jewelry catalog photography'
-  }, [studio])
+    document.title = walletPage ? 'Your wallet | Jewel Studio' : plansPage ? 'Credit plans | Jewel Studio' : studio ? 'Create a catalog image | Jewel Studio' : 'Jewel Studio | Jewelry catalog photography'
+  }, [studio, walletPage, plansPage])
   if (window.location.pathname.replace(/\/+$/, '') === '/privacy') return <PrivacyPage />
-  if (signIn || (studio && (loading || !user || !verified))) return <AuthPage />
+  if (shopPage) return <Suspense fallback={<p role="status">Opening the shop...</p>}><Storefront /></Suspense>
+  if (plansPage) return <PlansPage />
+  if (signIn || ((studio || walletPage || business) && (loading || !user || !verified))) return <AuthPage />
+  if (business) return <BusinessView />
+  if ((studio || walletPage) && !account) return <main className="app-shell"><SiteHeader /><p role="status">{accountError || 'Loading your shop access...'}</p>{accountError && <button className="secondary-button" onClick={() => void refreshAccount()}>Try again</button>}</main>
+  if ((studio || walletPage) && !account?.studio_access) return <BusinessView />
+  if (walletPage) return <WalletPage key={user!.uid} />
   return studio ? <StudioPage key={user!.uid} /> : <LandingPage />
 }

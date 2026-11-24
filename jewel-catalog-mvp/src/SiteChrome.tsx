@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { useAuth } from './AuthContext'
+import { authEmulatorMode } from './firebase'
 
 export function SiteHeader({ studio = false }: { studio?: boolean }) {
-  const { user, profile, profileError, loading, updateProfile, logout } = useAuth()
+  const { user, profile, profileError, loading, updateProfile, logout, wallet, generationMode } = useAuth()
   const [draft, setDraft] = useState({ name: '', business: '' })
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -31,17 +32,21 @@ export function SiteHeader({ studio = false }: { studio?: boolean }) {
   }
 
   return <>
+    {authEmulatorMode && <p className="free-test-banner" role="status">Demo sign-in · No SMS sent · {generationMode === 'real' ? 'Live images: API calls are billed' : generationMode === 'mock' ? 'Mock images: no image charges' : 'Checking image mode...'}</p>}
     <header className="topbar site-header">
       <a className="brand" href="/" aria-label="Jewel Studio home"><span className="brand-monogram" aria-hidden="true">J</span><span>jewel<span className="brand-light">studio</span></span></a>
       <nav className="page-navigation" aria-label="Main navigation">
-        <a href="/" aria-current={!studio ? 'page' : undefined}>Home</a>
-        <a className="section-nav-link" href="/#how-it-works">Process</a>
-        <a className="section-nav-link" href="/#gallery">The studio</a>
+        <a href="/" aria-current={window.location.pathname === '/' ? 'page' : undefined}>Home</a>
+        <a className="wallet-nav-link" href="/wallet" aria-current={window.location.pathname === '/wallet' ? 'page' : undefined}>Wallet{wallet && <span>{wallet.balance}</span>}</a>
+        <a className="section-nav-link" href="/#how-it-works">How it works</a>
+        <a className="section-nav-link" href="/#gallery">Examples</a>
+        <a className="section-nav-link" href="/plans" aria-current={window.location.pathname === '/plans' ? 'page' : undefined}>Plans</a>
+        <a className="section-nav-link" href="/business">My shop</a>
         <a className="dashboard-nav-link" href="/studio" aria-current={studio ? 'page' : undefined}>Dashboard</a>
       </nav>
       {user ? <button ref={profileButton} className="profile-avatar" type="button" aria-label={displayName ? `View profile for ${displayName}` : 'Open your account'} aria-haspopup="dialog" onClick={() => { setDraft({ name: profile?.name || user.displayName || '', business: profile?.business || '' }); setFeedback(''); setOpen(true) }}>
         {initials || <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 21v-2a7 7 0 0 1 14 0v2" /></svg>}
-      </button> : <a className="header-signin" href="/signin">{loading ? 'Checking session...' : 'Sign in'}</a>}
+      </button> : <a className="header-signin" href="/signin">{loading ? 'Checking sign-in...' : 'Sign in'}</a>}
     </header>
     <dialog ref={dialog} className="profile-dialog" aria-labelledby="profile-heading" aria-describedby="profile-description" onCancel={() => setOpen(false)} onClose={() => { setOpen(false); profileButton.current?.focus() }}>
       <div className="profile-dialog-heading"><div><p className="eyebrow">YOUR WORKSPACE</p><h2 id="profile-heading">Your account</h2></div><button className="profile-close" type="button" aria-label="Close profile" onClick={() => setOpen(false)}>&times;</button></div>

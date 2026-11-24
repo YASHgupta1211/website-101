@@ -38,7 +38,7 @@ def generate_catalog_image(
     input_path = Path(input_path)
     output_path = Path(output_path)
 
-    prompt = prompt = build_catalog_prompt(preferences)
+    prompt = build_catalog_prompt(preferences)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 

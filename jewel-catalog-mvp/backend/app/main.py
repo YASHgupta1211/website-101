@@ -24,6 +24,8 @@ from app.persistence import get_repository
 from app.supabase_backend import DataStoreError, get_files
 from app.job_policy import PilotLimits, SubmissionError, check_invitation, validate_deployment
 from app.maintenance import maintenance_loop
+from app.wallet import PLANS
+from app.routers.suite import router as suite_router, require_studio_owner
 
 
 @asynccontextmanager
@@ -46,6 +48,7 @@ app = FastAPI(
 )
 
 app.include_router(whatsapp_router)
+app.include_router(suite_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -61,7 +64,7 @@ app.add_middleware(
 @app.middleware("http")
 async def private_responses(request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(("/jobs", "/me", "/webhooks/whatsapp/mock")):
+    if request.url.path.startswith(("/jobs", "/me", "/wallet", "/suite", "/webhooks/whatsapp/mock")):
         response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -89,7 +92,10 @@ async def cloud_error(request, exc):
 
 @app.exception_handler(SubmissionError)
 async def submission_error(request, exc):
-    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)}, headers={"Cache-Control": "private, no-store", "Retry-After": "60"})
+    headers = {"Cache-Control": "private, no-store"}
+    if exc.status_code == 429:
+        headers['Retry-After'] = '60'
+    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)}, headers=headers)
 
 
 @app.get("/health")
@@ -97,12 +103,27 @@ def health_check():
     return {"status": "ok"}
 
 
+@app.get('/generation-settings')
+def generation_settings():
+    return {'mode': 'mock' if worker.MOCK_GENERATION else 'real', 'credit_cost': 0 if worker.MOCK_GENERATION else 1}
+
+
+@app.get('/wallet')
+def get_wallet(user: AuthUser = Depends(require_studio_owner)):
+    return get_repository(DB_PATH).get_wallet(user.uid)
+
+
+@app.get('/plans')
+def get_plans():
+    return {'currency': 'INR', 'checkout_enabled': False, 'plans': PLANS}
+
+
 @app.post("/jobs", status_code=202)
 async def create_job(
     image: UploadFile = File(...),
     style: str = Form("ivory"),
     preferences: str | None = Form(None),
-    user: AuthUser = Depends(require_verified_user),
+    user: AuthUser = Depends(require_studio_owner),
     idempotency_key: str | None = Header(None, min_length=16, max_length=128, pattern="^[A-Za-z0-9_-]+$"),
 ):
     check_invitation(user.uid)

@@ -1,23 +1,24 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CatalogPreferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model_type: Literal["Product only", "Female", "Male"] = "Product only"
-    age_range: Literal["Young adult", "Mature adult"] = "Young adult"
+    age_range: Literal["20-25", "25-30", "30-35", "35-40", "40-45", "45-50", "50-55", "55-60", "60+", "Young adult", "Mature adult"] = "20-25"
     skin_tone: Literal[
         "Fair", "Light-medium", "Medium", "Deep", "Choose for me"
     ] = "Choose for me"
-    outfit: Literal["Traditional", "Contemporary", "Formal"] = "Traditional"
+    outfit: Literal["Traditional", "Modern", "Formal", "Contemporary"] = "Traditional"
     background: Literal[
         "Soft ivory", "Warm sand", "Midnight", "Luxury studio",
         "Wedding", "Festive", "Minimal", "Choose for me",
     ] = "Soft ivory"
 
     use_case: Literal["Product catalog", "Instagram post", "WhatsApp sharing"] = "Product catalog"
+    notes: str = Field(default='', max_length=400)
 
     def for_generation(self) -> dict:
         if self.model_type == "Product only":
@@ -26,9 +27,11 @@ class CatalogPreferences(BaseModel):
                 "background": self.background,
             }
         else:
-            values = self.model_dump(exclude={'use_case'})
+            values = self.model_dump(exclude={'use_case', 'notes'})
         if 'use_case' in self.model_fields_set:
             values['use_case'] = self.use_case
             if 'background' not in self.model_fields_set:
                 values.pop('background', None)
+        if self.notes.strip():
+            values['notes'] = self.notes.strip()
         return values

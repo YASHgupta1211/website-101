@@ -153,3 +153,12 @@ startup. `GENERATION_MODE=mock` is the default. Quotas, idempotency, persistent
 claims, and owner-checked deletion are enforced by the backend. The dashboard
 includes deletion controls and `/privacy` explains retention. Free hosting can
 sleep, so worker recovery and cleanup resume when the service becomes active.
+
+## Shop suite
+
+See [the business-suite guide](docs/BUSINESS_SUITE.md) for Google/phone owner
+onboarding, one-time credits, catalog publishing, collections, QR sharing, customer
+favourites and callback leads, and per-shop installable web apps. Supabase needs
+migration 005. Shop signup now gates new credits on a verified phone; existing
+balances remain. Catalog copies survive generation-history cleanup. Checkout is
+still disabled and public HTTPS/device installation remain launch checks.

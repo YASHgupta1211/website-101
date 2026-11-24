@@ -9,6 +9,7 @@ from pathlib import Path
 
 from app.supabase_backend import SupabaseRepository
 from app.job_policy import SubmissionError, check_submission
+from app.wallet import SQLITE_SCHEMA
 
 
 class SQLiteRepository:
@@ -65,6 +66,7 @@ class SQLiteRepository:
                 'attempts': 'INTEGER NOT NULL DEFAULT 0',
                 'lease_token': 'TEXT', 'lease_until': 'INTEGER NOT NULL DEFAULT 0',
                 'available_at': 'INTEGER NOT NULL DEFAULT 0', 'error_code': 'TEXT',
+                'credit_state': "TEXT NOT NULL DEFAULT 'none'",
             }.items():
                 if column not in columns:
                     conn.execute(f'ALTER TABLE jobs ADD COLUMN {column} {declaration}')
@@ -78,6 +80,10 @@ class SQLiteRepository:
             columns = {row[1] for row in conn.execute('PRAGMA table_info(mock_sessions)')}
             if 'owner_id' not in columns:
                 conn.execute('ALTER TABLE mock_sessions ADD COLUMN owner_id TEXT')
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.executescript(SQLITE_SCHEMA)
+        from app.suite_store import initialize_suite
+        initialize_suite(self.path)
 
     def create_job(self, job):
         columns = ', '.join(job)
@@ -85,9 +91,9 @@ class SQLiteRepository:
             conn.execute(f"INSERT INTO jobs ({columns}) VALUES ({', '.join('?' for _ in job)})", tuple(job.values()))
 
     def reserve_job(self, job, limits):
-        now = int(time.time())
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
+            now = int(time.time())
             conn.row_factory = sqlite3.Row
             if job.get('request_key'):
                 row = conn.execute('SELECT * FROM jobs WHERE owner_id = ? AND request_key = ?', (job['owner_id'], job['request_key'])).fetchone()
@@ -99,8 +105,22 @@ class SQLiteRepository:
             check_submission(rows, job['owner_id'], now, limits)
             saved = {**job, 'submitted_at': now}
             columns = ', '.join(saved)
-            conn.execute(f"INSERT INTO jobs ({columns}) VALUES ({', '.join('?' for _ in saved)})", tuple(saved.values()))
+            try:
+                conn.execute(f"INSERT INTO jobs ({columns}) VALUES ({', '.join('?' for _ in saved)})", tuple(saved.values()))
+            except sqlite3.IntegrityError as error:
+                if str(error) == 'INSUFFICIENT_CREDITS':
+                    raise SubmissionError('INSUFFICIENT_CREDITS') from None
+                raise
         return self.get_job(job['job_id']), True
+
+    def get_wallet(self, owner_id):
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('INSERT OR IGNORE INTO wallets(owner_id,balance) VALUES (?,0)', (owner_id,))
+            balance = conn.execute('SELECT balance FROM wallets WHERE owner_id=?', (owner_id,)).fetchone()[0]
+            conn.row_factory = sqlite3.Row
+            entries = [dict(row) for row in conn.execute('SELECT amount,kind,job_id,created_at FROM wallet_entries WHERE owner_id=? ORDER BY created_at DESC,rowid DESC LIMIT 50', (owner_id,))]
+            return {'balance': balance, 'welcome_credits': 10, 'entries': entries}
 
     def set_source(self, job_id, location):
         with closing(sqlite3.connect(self.path)) as conn, conn:

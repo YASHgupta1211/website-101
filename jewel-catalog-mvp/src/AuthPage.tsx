@@ -5,7 +5,7 @@ import {
   sendSignInLinkToEmail, signInWithEmailLink, signInWithPhoneNumber,
   signInWithPopup, type ConfirmationResult,
 } from 'firebase/auth'
-import { configuredAuth } from './firebase'
+import { configuredAuth, authEmulatorMode, emulatorPhoneCode } from './firebase'
 import { useAuth } from './AuthContext'
 import { SiteFooter, SiteHeader } from './SiteChrome'
 
@@ -44,7 +44,7 @@ export function AuthPage() {
   const [method, setMethod] = useState<'email' | 'phone'>('email')
   const [emailLink, setEmailLink] = useState(() => configured && isSignInWithEmailLink(configuredAuth(), window.location.href))
   const [email, setEmail] = useState(pendingEmail)
-  const [phone, setPhone] = useState('+91')
+  const [phone, setPhone] = useState(authEmulatorMode ? '+16505550123' : '+91')
   const [code, setCode] = useState('')
   const [consent, setConsent] = useState(false)
   const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null)
@@ -63,7 +63,7 @@ export function AuthPage() {
     return () => clearTimeout(timer)
   }, [cooldown])
   useEffect(() => {
-    if (verified && !emailLink && window.location.pathname !== '/studio') window.location.replace('/studio')
+    if (verified && !emailLink && !['/studio', '/wallet'].includes(window.location.pathname) && !window.location.pathname.startsWith('/business') && window.location.pathname !== '/admin/leads') window.location.replace('/studio')
   }, [verified, emailLink])
 
   async function action(task: () => Promise<void>) {
@@ -112,6 +112,9 @@ export function AuthPage() {
           setConfirmation(await signInWithPhoneNumber(configuredAuth(), phone, verifier.current))
           setNotice('A verification code has been sent to your phone.')
           setCooldown(60)
+          if (authEmulatorMode) {
+            try { setNotice('Free test code: ' + await emulatorPhoneCode(phone) + '. No SMS was sent.') } catch { setNotice('Your test code is shown in the Auth emulator terminal. No SMS was sent.') }
+          }
         } catch (err) {
           verifier.current.clear()
           verifier.current = null

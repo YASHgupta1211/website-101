@@ -28,10 +28,16 @@ services:
         sync: false
       - key: PILOT_ALLOWED_UIDS
         sync: false
+      - key: PUBLIC_WEB_ORIGIN
+        sync: false
+      - key: PUBLIC_API_ORIGIN
+        sync: false
+      - key: ADMIN_UIDS
+        sync: false
       - key: DAILY_USER_LIMIT
-        value: 5
+        value: 0
       - key: DAILY_GLOBAL_LIMIT
-        value: 50
+        value: 0
       - key: SUBMISSION_INTERVAL_SECONDS
         value: 15
       - key: ACTIVE_USER_LIMIT

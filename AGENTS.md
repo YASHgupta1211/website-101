@@ -129,3 +129,65 @@ The prompt uses intended use to guide composition. Continue omitting
 inapplicable model answers from product-only requests and review summaries.
 
 Day 0 live checks and remaining blockers are recorded in `jewel-catalog-mvp/docs/PILOT_RUN_2026-11-22.md`. The SQL clock repair is active in Supabase; 32 live API checks and a local process-restart recovery check passed using synthetic fixtures, which were removed. Public deployment and browser/provider delivery checks remain pending.
+
+Daily image-request quotas are disabled at the user's request: `DAILY_USER_LIMIT=0` and `DAILY_GLOBAL_LIMIT=0`. Positive values re-enable caps. Supabase RPC sends NULL for disabled quotas, which existing SQL functions skip. Cooldown, active-request limits and idempotency remain enabled. This supersedes earlier daily pilot caps.
+
+## Wallet and Plans
+
+`/wallet` is authenticated; `/plans` is public. Wallet is next to Home. Ten welcome
+credits are granted once per Firebase UID on first verified wallet access, including
+existing accounts. A real job atomically reserves one credit; completion spends it,
+failed/mock completion refunds it once, and ordinary mock jobs are free. Deleting
+completed jobs does not refund. Balances/ledger are backend-owned, never localStorage.
+Supabase migration 004 is required and was applied/verified live on 2026-11-23;
+SQLite initializes equivalent triggers. Real submission fails closed without the
+wallet RPC. Preserve atomicity, idempotence, nonnegative balances and ledger history.
+Plans: ₹99/10 credits (listed ₹199), ₹999/120 (₹1,999), ₹9,999/1,300 (₹19,999).
+Checkout remains disabled at the user's request. Do not add a fake purchase-credit
+endpoint or credit on a client callback. See `jewel-catalog-mvp/docs/WALLET_AND_PLANS.md`.
+
+## Business Suite
+
+`jewel-catalog-mvp/docs/BUSINESS_SUITE.md` supersedes older signup-credit guidance.
+New owners require linked Google plus verified phone and consent before the
+one-time 10-credit grant. Wallet viewing never grants; customers receive no credits.
+SQL 005 preserves existing balances/legacy generation access and is required for
+cloud suite operations. Firebase provider identities come from verified ID tokens.
+Never replace phone linking with a second sign-in for an already signed-in user.
+
+Owner routes are `/business`, `/business/catalog`, `/business/customers`; the
+customer app is `/shop/{slug}/` with collection/product subroutes. `/admin/leads`
+and `/suite/admin/leads` require `ADMIN_UIDS`; never infer admin from an email
+submitted by the browser. Every private operation enforces its shop/account scope.
+Public responses expose only published catalogs, never contact records or originals.
+Only owned completed generations can become products; copy outputs to separate
+private catalog objects so generation retention cannot remove published images.
+Customers browse anonymously; verified phone + sharing consent gates favourites
+and callbacks. Marketing consent stays optional. No automatic contact is sent.
+Shop manifests use unique stable IDs/scopes. The `/shop/` worker caches shell
+assets only; keep APIs, contacts and catalog content network-only. HTTPS/public
+origins and real-device installation checks remain deployment prerequisites.
+`/suite/owner/share-link` supplies the canonical customer URL used by both Copy
+link and QR generation. Disable sharing for local/insecure origins, demo Auth and
+unpublished shops/collections; preserve local preview. Require public HTTPS web
+and API origins before customer QR creation. Configuration checks do not prove
+reachability. See `jewel-catalog-mvp/docs/PUBLIC_SHOP_SETUP.md` for deployment.
+
+## Free Local Testing
+
+`npm run dev:free` runs `scripts/free_test.py`: demo Auth at 9099, a separate
+SQLite/mock API at 8001 and Vite at 5174. Never replace production `.env` settings
+to enable this mode. The demo project is `demo-jewel-free-test`; backend auth uses
+anonymous credentials and rejects emulator use with real project IDs or production.
+OTP display is guarded by development mode plus a demo project/emulator setting.
+Demo storage is ignored under backend/backups; fresh runs do not modify old data.
+`npm run dev:test-images` explicitly opts the isolated test backend into billed
+image generation using only the image key/model from backend `.env`; phone codes
+remain local/free. Never give that key to Vite or the emulator. The normal free
+launcher remains mock-only. `--resume` reuses a demo runtime and its exported
+identities; normal shutdown exports accounts before stopping services.
+Completed result/history views offer **Add to my shop app**, including category,
+optional price and publication state. Adding/updating a catalog product costs no
+extra credit. Preserve owner checks and keep mock/unfinished jobs ineligible.
+See `jewel-catalog-mvp/docs/FREE_TESTING.md`. Never register a real person's number
+as a production test number or treat emulator verification as real phone ownership.
