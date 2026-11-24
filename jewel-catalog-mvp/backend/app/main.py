@@ -11,7 +11,7 @@ from fastapi.params import Form
 from app.worker import GENERATED_DIR, job_queue, worker_loop
 from app import worker
 
-from fastapi import Header, Depends, FastAPI, File, HTTPException, UploadFile, Query
+from fastapi import Request, Header, Depends, FastAPI, File, HTTPException, UploadFile, Query
 from io import BytesIO
 from PIL import Image, UnidentifiedImageError
 from fastapi.responses import Response, JSONResponse
@@ -25,6 +25,7 @@ from app.supabase_backend import DataStoreError, get_files
 from app.job_policy import PilotLimits, SubmissionError, check_invitation, validate_deployment
 from app.maintenance import maintenance_loop
 from app.wallet import PLANS
+from app.public_cache import plans_cache, etag_matches
 from app.routers.suite import router as suite_router, require_studio_owner
 
 
@@ -66,6 +67,7 @@ async def private_responses(request, call_next):
     response = await call_next(request)
     if request.url.path.startswith(("/jobs", "/me", "/wallet", "/suite", "/webhooks/whatsapp/mock")):
         response.headers["Cache-Control"] = "private, no-store"
+    response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 
@@ -114,8 +116,15 @@ def get_wallet(user: AuthUser = Depends(require_studio_owner)):
 
 
 @app.get('/plans')
-def get_plans():
-    return {'currency': 'INR', 'checkout_enabled': False, 'plans': PLANS}
+def get_plans(request: Request):
+    cached = plans_cache.get_or_create('plans-v1', lambda: json.dumps(
+        {'currency': 'INR', 'checkout_enabled': False, 'plans': PLANS},
+        separators=(',', ':'), ensure_ascii=False,
+    ).encode('utf-8'))
+    headers = {'Cache-Control': 'public, max-age=60, must-revalidate', 'ETag': cached.etag}
+    if etag_matches(request.headers.get('if-none-match'), cached.etag):
+        return Response(status_code=304, headers=headers)
+    return Response(cached.body, media_type='application/json', headers=headers)
 
 
 @app.post("/jobs", status_code=202)

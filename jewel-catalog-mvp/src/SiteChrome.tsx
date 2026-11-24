@@ -3,11 +3,12 @@ import { useAuth } from './AuthContext'
 import { authEmulatorMode } from './firebase'
 
 export function SiteHeader({ studio = false }: { studio?: boolean }) {
-  const { user, profile, profileError, loading, updateProfile, logout, wallet, generationMode } = useAuth()
+  const { user, profile, profileError, loading, updateProfile, logout, wallet, walletError, refreshWallet, account, accountError, generationMode } = useAuth()
   const [draft, setDraft] = useState({ name: '', business: '' })
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState('')
+  const [activeSection, setActiveSection] = useState(() => window.location.hash || '#top')
   const dialog = useRef<HTMLDialogElement>(null)
   const profileButton = useRef<HTMLButtonElement>(null)
   const displayName = profile?.name || user?.displayName || ''
@@ -18,6 +19,20 @@ export function SiteHeader({ studio = false }: { studio?: boolean }) {
     else if (!open && dialog.current?.open) dialog.current.close()
   }, [open])
   useEffect(() => { if (!user) setOpen(false) }, [user])
+
+  useEffect(() => {
+    const updateSection = () => setActiveSection(window.location.hash || '#top')
+    window.addEventListener('hashchange', updateSection)
+    window.addEventListener('popstate', updateSection)
+    window.addEventListener('jewel-section-change', updateSection)
+    return () => {
+      window.removeEventListener('hashchange', updateSection)
+      window.removeEventListener('popstate', updateSection)
+      window.removeEventListener('jewel-section-change', updateSection)
+    }
+  }, [])
+
+  const currentSection = (hash: string) => window.location.pathname === '/' && activeSection === hash ? 'location' as const : undefined
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -36,13 +51,11 @@ export function SiteHeader({ studio = false }: { studio?: boolean }) {
     <header className="topbar site-header">
       <a className="brand" href="/" aria-label="Jewel Studio home"><span className="brand-monogram" aria-hidden="true">J</span><span>jewel<span className="brand-light">studio</span></span></a>
       <nav className="page-navigation" aria-label="Main navigation">
-        <a href="/" aria-current={window.location.pathname === '/' ? 'page' : undefined}>Home</a>
-        <a className="wallet-nav-link" href="/wallet" aria-current={window.location.pathname === '/wallet' ? 'page' : undefined}>Wallet{wallet && <span>{wallet.balance}</span>}</a>
-        <a className="section-nav-link" href="/#how-it-works">How it works</a>
-        <a className="section-nav-link" href="/#gallery">Examples</a>
-        <a className="section-nav-link" href="/plans" aria-current={window.location.pathname === '/plans' ? 'page' : undefined}>Plans</a>
-        <a className="section-nav-link" href="/business">My shop</a>
-        <a className="dashboard-nav-link" href="/studio" aria-current={studio ? 'page' : undefined}>Dashboard</a>
+        <a href="/#top" aria-current={currentSection('#top')}>Home</a>
+        <a className="section-nav-link" href="/#how-it-works" aria-current={currentSection('#how-it-works')}>How it works</a>
+        <a className="section-nav-link" href="/#gallery" aria-current={currentSection('#gallery')}>Examples</a>
+        <a className="section-nav-link" href="/#plans" aria-current={currentSection('#plans')}>Plans</a>
+        <a className="dashboard-nav-link" href="/studio" aria-current={studio ? 'page' : undefined}>Generate image</a>
       </nav>
       {user ? <button ref={profileButton} className="profile-avatar" type="button" aria-label={displayName ? `View profile for ${displayName}` : 'Open your account'} aria-haspopup="dialog" onClick={() => { setDraft({ name: profile?.name || user.displayName || '', business: profile?.business || '' }); setFeedback(''); setOpen(true) }}>
         {initials || <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 21v-2a7 7 0 0 1 14 0v2" /></svg>}
@@ -51,6 +64,18 @@ export function SiteHeader({ studio = false }: { studio?: boolean }) {
     <dialog ref={dialog} className="profile-dialog" aria-labelledby="profile-heading" aria-describedby="profile-description" onCancel={() => setOpen(false)} onClose={() => { setOpen(false); profileButton.current?.focus() }}>
       <div className="profile-dialog-heading"><div><p className="eyebrow">YOUR WORKSPACE</p><h2 id="profile-heading">Your account</h2></div><button className="profile-close" type="button" aria-label="Close profile" onClick={() => setOpen(false)}>&times;</button></div>
       <p id="profile-description">These details belong to your signed-in account.</p>
+      {user && <section className="profile-workspace" aria-label="Your account workspace">
+        <a className="profile-wallet" href="/wallet" aria-current={window.location.pathname === '/wallet' ? 'page' : undefined}>
+          <span><strong>Your wallet</strong><small>{account?.studio_access ? 'Available image credits' : 'Complete shop setup to activate'}</small></span>
+          <span className="profile-balance">{wallet ? wallet.balance.toLocaleString('en-IN') : walletError || accountError ? 'Unavailable' : account && !account.studio_access ? 'Not activated' : 'Loading...'}</span>
+        </a>
+        {walletError && <p className="field-help">{walletError} <button className="text-button" type="button" onClick={() => void refreshWallet()}>Reload wallet</button></p>}
+        <nav className="profile-account-links" aria-label="Account navigation">
+          <a href="/business">{account?.shop ? 'My shop' : 'Set up my shop'}<span aria-hidden="true">&rarr;</span></a>
+          {account?.shop && <><a href="/business/catalog">My catalog<span aria-hidden="true">&rarr;</span></a><a href="/business/customers">My customers<span aria-hidden="true">&rarr;</span></a></>}
+          {account?.admin && <a href="/admin/leads">Platform leads<span aria-hidden="true">&rarr;</span></a>}
+        </nav>
+      </section>}
       <form onSubmit={saveProfile} className="profile-form">
         <label>Your name<input autoFocus name="name" autoComplete="name" maxLength={80} disabled={saving} value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
         <label>Business name<input name="business" autoComplete="organization" maxLength={120} disabled={saving} value={draft.business} onChange={event => setDraft({ ...draft, business: event.target.value })} /></label>
@@ -66,5 +91,5 @@ export function SiteHeader({ studio = false }: { studio?: boolean }) {
 }
 
 export function SiteFooter() {
-  return <footer className="footer"><a className="brand footer-brand" href="/">jewel<span className="brand-light">studio</span></a><a href="/privacy">Privacy & photos</a><a href="/studio">Open dashboard</a></footer>
+  return <footer className="footer"><a className="brand footer-brand" href="/">jewel<span className="brand-light">studio</span></a><a href="/privacy">Privacy & photos</a><a href="/studio">Generate image</a></footer>
 }

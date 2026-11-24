@@ -4,8 +4,8 @@ export type Product = { id: string; job_id: string; name: string; category: stri
 export type Collection = { id: string; key: string; name: string; product_ids: string[]; published: boolean }
 export type Callback = { id: string; product_id: string; product_name: string; name: string; phone: string; status: string; requested_at: number }
 export type Customer = { id: string; name: string; phone: string; marketing: boolean }
-export async function suiteRequest<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
-  const response = await apiFetch('/suite' + path, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
+export async function suiteRequest<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', signal?: AbortSignal): Promise<T> {
+  const response = await apiFetch('/suite' + path, { method, signal, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
     throw new Error(typeof data?.detail === 'string' ? data.detail : 'Your changes could not be saved. Please try again.')

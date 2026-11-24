@@ -162,3 +162,42 @@ favourites and callback leads, and per-shop installable web apps. Supabase needs
 migration 005. Shop signup now gates new credits on a verified phone; existing
 balances remain. Catalog copies survive generation-history cleanup. Checkout is
 still disabled and public HTTPS/device installation remain launch checks.
+
+
+## Homepage and account navigation
+
+Home, How it works, Examples, and Plans are sections of the public homepage.
+Public navigation uses anchors; existing `/plans` bookmarks redirect to
+`/#plans`. Generate image opens the protected `/studio` workflow. The signed-in
+profile dialog contains account details, Wallet balance/access, My shop, and
+owned catalog/customer tools. Platform leads remain visible only to admins.
+Wallet access, onboarding, and credit accounting still use the existing backend
+rules. Plan purchases remain disabled.
+
+## Browser and server caching
+
+Public plans are cached for 60 seconds with ETag revalidation. Shop icon renders
+use a bounded five-minute server cache while checking publication on every
+request. Account data, wallets, jobs and catalog content stay uncached. Firebase
+Hosting rules retain immutable caching for fingerprinted assets and revalidate
+HTML and marketing images. Those static rules apply after hosting deployment.
+See [cache policies and verification](docs/CACHING.md) for details.
+
+## Customer shop landing page
+
+The shop QR opens `/shop/{slug}/`: a branded welcome with catalog photos, basic
+shop details, daily shop-entered gold rates, and a hamburger menu of published
+product categories. Category links show matching photos and survive refresh.
+My shop includes public address/contact/hours and a 22K/24K rate editor in INR
+per gram. Older rates carry a date and warning; missing rates are not invented.
+See [the customer storefront guide](docs/CUSTOMER_STOREFRONT.md) for editing,
+publication, refresh behavior and remaining QR deployment checks.
+
+## Generate, add to catalog, preview
+
+Generate image now links directly to My shop catalog and a private shop preview.
+The links open in new tabs to preserve the selected photo and generation state.
+After **Add to my shop app**, **Preview image in my shop** shows its category and
+highlights the saved product. `/business/preview` also supports drafts and
+unpublished shops through authenticated owner APIs. Public shop access still
+requires publication. See [the workflow guide](docs/GENERATION_TO_SHOP.md).

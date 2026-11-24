@@ -5,7 +5,9 @@ import { firebaseAuth, authConfigured } from './firebase'
 
 export type Profile = { uid: string; name: string; business: string; email: string; phone: string; email_verified: boolean }
 export type Wallet = { balance: number; welcome_credits: number; entries: { amount: number; kind: string; job_id: string | null; created_at: number }[] }
-export type Shop = { id: string; name: string; slug: string; colour: string; published: boolean }
+export type ShopDetails = { description: string; address: string; opening_hours: string; contact_phone: string }
+export type GoldRates = { rate_22k: string | null; rate_24k: string | null; date: string; updated_at: number }
+export type Shop = { id: string; name: string; slug: string; colour: string; published: boolean; details?: Partial<ShopDetails>; gold_rates?: GoldRates | null }
 export type Account = { shop: Shop | null; studio_access: boolean; legacy_owner: boolean; admin: boolean }
 type AuthState = {
   generationMode: 'mock' | 'real' | null

@@ -4,6 +4,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -244,3 +245,107 @@ class BusinessSuiteTests(unittest.IsolatedAsyncioTestCase):
             self.user = self.owner('bob', '+919999999992')
             await self.onboard('Bob')
             self.assertEqual((await self.client.get(path)).status_code, 404)
+
+    async def test_cached_icon_rechecks_publication_and_changes_with_branding(self):
+        from app.routers import suite
+        from app.public_cache import icon_cache
+        icon_cache.clear()
+        shop = await self.onboard()
+        path = '/suite/public/' + shop['slug'] + '/icon/192.png'
+        with patch.object(suite.Image, 'new', wraps=suite.Image.new) as render:
+            first = await self.client.get(path)
+            self.assertEqual(first.status_code, 200)
+            calls = render.call_count
+            second = await self.client.get(path)
+            self.assertEqual(second.content, first.content)
+            self.assertEqual(render.call_count, calls)
+            self.assertEqual(second.headers['cache-control'], 'private, no-store')
+            await self.onboard('Different Brand')
+            changed = await self.client.get(path)
+            self.assertEqual(changed.status_code, 200)
+            self.assertNotEqual(changed.content, first.content)
+            self.assertGreater(render.call_count, calls)
+            await self.onboard(published=False)
+            self.assertEqual((await self.client.get(path)).status_code, 404)
+        icon_cache.clear()
+
+    async def test_customer_page_details_and_rates_are_public_without_owner_contacts(self):
+        shop = await self.onboard()
+        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        body = {'description': 'Handmade jewellery in Jaipur', 'address': '12 Test Market, Jaipur',
+                'opening_hours': 'Mon–Sat, 10 am–8 pm', 'contact_phone': '+911234567890',
+                'rate_22k': '8500.50', 'rate_24k': '9273.25', 'rate_date': today}
+        saved = await self.client.put('/suite/owner/storefront', json=body)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.headers['cache-control'], 'private, no-store')
+        first_updated = saved.json()['gold_rates']['updated_at']
+        # Saving an unrelated detail must not make an unchanged rate appear newly updated.
+        with patch('app.routers.suite.time.time', return_value=first_updated + 120):
+            saved = await self.client.put('/suite/owner/storefront', json={**body, 'description': 'New description'})
+        self.assertEqual(saved.json()['gold_rates']['updated_at'], first_updated)
+        await self.onboard('Renamed Jewels')
+        self.main.app.dependency_overrides.clear()
+        public = await self.client.get('/suite/public/' + shop['slug'])
+        self.assertEqual(public.status_code, 200)
+        self.assertEqual(public.headers['cache-control'], 'private, no-store')
+        data = public.json()['shop']
+        self.assertEqual(data['name'], 'Renamed Jewels')
+        self.assertEqual(data['details']['description'], 'New description')
+        self.assertEqual(data['details']['contact_phone'], body['contact_phone'])
+        self.assertEqual(data['gold_rates']['date'], today)
+        self.assertEqual(data['gold_rates']['rate_22k'], '8500.50')
+        self.assertNotIn('owner_id', data)
+        self.assertNotIn(self.user.phone, public.text)
+        self.assertNotIn(self.user.email, public.text)
+
+    async def test_gold_rate_validation_clear_and_unpublished_shop(self):
+        shop = await self.onboard()
+        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        path = '/suite/owner/storefront'
+        for body in [
+            {'rate_22k': '8500'}, {'rate_date': today.isoformat()},
+            {'rate_22k': '8500', 'rate_date': (today + timedelta(days=1)).isoformat()},
+            {'rate_22k': '-1', 'rate_date': today.isoformat()},
+            {'rate_22k': '0', 'rate_date': today.isoformat()},
+            {'rate_22k': '1.001', 'rate_date': today.isoformat()},
+            {'rate_22k': 'NaN', 'rate_date': today.isoformat()},
+            {'rate_22k': '100000000', 'rate_date': today.isoformat()},
+            {'description': 'x' * 501}, {'contact_phone': 'javascript:alert(1)'},
+            {'owner_id': 'someone-else'},
+        ]:
+            self.assertEqual((await self.client.put(path, json=body)).status_code, 422, body)
+        old_date = (today - timedelta(days=1)).isoformat()
+        saved = await self.client.put(path, json={'rate_24k': '9000', 'rate_date': old_date})
+        self.assertEqual(saved.status_code, 200)
+        self.assertIsNone(saved.json()['gold_rates']['rate_22k'])
+        self.assertEqual(saved.json()['gold_rates']['date'], old_date)
+        cleared = await self.client.put(path, json={'description': 'Rates on request'})
+        self.assertIsNone(cleared.json()['gold_rates'])
+        await self.onboard(published=False)
+        self.assertEqual((await self.client.get('/suite/public/' + shop['slug'])).status_code, 404)
+
+    async def test_customer_page_settings_are_owner_scoped(self):
+        shop = await self.onboard()
+        path = '/suite/owner/storefront'
+        await self.client.put(path, json={'description': 'Alice only'})
+        self.user = self.owner('bob', '+919999999992')
+        self.assertEqual((await self.client.put(path, json={'description': 'No shop'})).status_code, 403)
+        await self.onboard('Bob Jewels')
+        await self.client.put(path, json={'description': 'Bob only'})
+        self.assertEqual((await self.client.get('/suite/public/' + shop['slug'])).json()['shop']['details']['description'], 'Alice only')
+        self.main.app.dependency_overrides.clear()
+        self.assertEqual((await self.client.put(path, json={})).status_code, 401)
+
+    async def test_customer_categories_include_only_published_products(self):
+        shop = await self.onboard()
+        ring = await self.product('ring')
+        await self.client.patch('/suite/owner/products/' + ring['id'], json={
+            'job_id': 'ring', 'name': 'Floral ring', 'category': 'Rings & bands', 'published': True})
+        await self.product('necklace')
+        hidden = await self.product('hidden', published=False)
+        await self.client.patch('/suite/owner/products/' + hidden['id'], json={
+            'job_id': 'hidden', 'name': 'Private design', 'category': 'Secret category', 'published': False})
+        public = await self.client.get('/suite/public/' + shop['slug'])
+        self.assertEqual({p['category'] for p in public.json()['products']}, {'Rings & bands', 'Necklaces'})
+        self.assertNotIn('Secret category', public.text)
+        self.assertNotIn('Private design', public.text)

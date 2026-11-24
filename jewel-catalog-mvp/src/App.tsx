@@ -12,8 +12,9 @@ import { SiteHeader, SiteFooter } from './SiteChrome'
 import { useAuth } from './AuthContext'
 import { AuthPage } from './AuthPage'
 import { apiFetch } from './api'
-import { WalletPage, PlansPage } from './WalletPage'
+import { WalletPage, PlansPage, PlansSection } from './WalletPage'
 import { AddToShop } from './AddToShop'
+import { shopPreviewUrl } from './shopLinks'
 const BusinessPage = lazy(() => import('./BusinessPage').then(module => ({ default: module.BusinessPage })))
 const Storefront = lazy(() => import('./Storefront').then(module => ({ default: module.Storefront })))
 function BusinessView() { return <Suspense fallback={<p role="status">Opening your shop tools...</p>}><BusinessPage /></Suspense> }
@@ -152,7 +153,7 @@ function ExtraWishes({ value, onSave, modelType, disabled }: { value: string; on
 }
 
 function StudioPage() {
-  const { profile, wallet, walletError, refreshWallet } = useAuth()
+  const { profile, wallet, walletError, refreshWallet, account } = useAuth()
   const inputRef = useRef<HTMLInputElement>(null)
   const reviewRef = useRef<HTMLDivElement>(null)
   const resultRef = useRef<HTMLDivElement>(null)
@@ -400,10 +401,12 @@ function StudioPage() {
     <main className="app-shell">
       <SiteHeader studio />
       <div className="dashboard-layout">
-        <aside className="dashboard-sidebar" aria-label="Dashboard navigation">
+        <aside className="dashboard-sidebar" aria-label="Image generation navigation">
           <p className="sidebar-label">YOUR WORKSPACE</p>
           <a className="sidebar-link active" href="#studio" aria-current="location"><StudioIcon name="spark" />Create an image</a>
           <a className="sidebar-link" href="#requests"><StudioIcon name="image" />Recent requests</a>
+          <a className="sidebar-link" href="/business/catalog" target="_blank" rel="noopener noreferrer"><StudioIcon name="gem" />My shop catalog ↗</a>
+          {account?.shop && <a className="sidebar-link" href={shopPreviewUrl()} target="_blank" rel="noopener noreferrer"><StudioIcon name="image" />Preview my shop ↗</a>}
           <a className="sidebar-link" href="/"><StudioIcon name="gem" />Back to home</a>
           <div className="workspace-summary">
             <h2>Your account</h2>
@@ -413,6 +416,7 @@ function StudioPage() {
         </aside>
         <div className="dashboard-content">
       <section className="workspace-intro" id="studio" aria-labelledby="studio-heading"><div><p className="dashboard-greeting">{(profile?.name || '').trim() ? `Hi, ${(profile?.name || '').trim().split(/\s+/)[0]}.` : 'Hi there.'}</p><h1 id="studio-heading">Create your catalog image</h1></div><p>You bring the jewelry.<br />We help set the scene.</p></section>
+      <section className="studio-shop-bridge" aria-label="Your image and shop catalog"><div><strong>Create it. Add it. See it in your shop.</strong><p>When your image is ready, choose its category with Add to my shop app. Preview your catalog anytime in a new tab.</p></div><div className="suite-actions"><a className="secondary-button" href="/business/catalog" target="_blank" rel="noopener noreferrer">My shop catalog ↗</a>{account?.shop && <a className="hero-link" href={shopPreviewUrl()} target="_blank" rel="noopener noreferrer">Preview my shop ↗</a>}</div></section>
       <ol className="flow-steps" aria-label="Your progress"><li className={source ? 'complete' : 'current'} aria-current={!source ? 'step' : undefined}><span>{source ? <StudioIcon name="check" /> : '01'}</span>Upload your photo</li><li className={source && !reviewing ? 'current' : ''} aria-current={source && !reviewing ? 'step' : undefined}><span>02</span>Set the direction</li><li className={reviewing ? 'current' : ''} aria-current={reviewing ? 'step' : undefined}><span>03</span>Review & create</li></ol>
       <section className="workspace" aria-label="Catalog generator">
         <form className="panel upload-panel" onSubmit={reviewRequest}>
@@ -558,7 +562,19 @@ function LandingPage() {
       const section = document.getElementById(hash.slice(1))
       if (!section) return
       section.focus({ preventScroll: true })
-      section.scrollIntoView({ block: section.offsetHeight > window.innerHeight - 60 ? 'start' : 'center', behavior: smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' })
+      const behavior = smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant'
+      if (hash === '#plans') {
+        const grid = section.querySelector<HTMLElement>('.plan-grid')
+        const cards = grid?.querySelector<HTMLElement>('.plan-card')
+        const target = cards ? (window.matchMedia('(max-width: 760px)').matches ? cards : grid!) : section.querySelector<HTMLElement>('.plans-intro') || section
+        const headerHeight = document.querySelector('.site-header')?.getBoundingClientRect().height || 0
+        const availableHeight = Math.max(0, window.innerHeight - headerHeight - 32)
+        const rect = target.getBoundingClientRect()
+        const offset = headerHeight + 16 + Math.max(0, (availableHeight - rect.height) / 2)
+        window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - offset), behavior })
+      } else {
+        section.scrollIntoView({ block: section.offsetHeight > window.innerHeight - 60 ? 'start' : 'center', behavior })
+      }
     }
     function navigate(event: MouseEvent) {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -568,19 +584,22 @@ function LandingPage() {
       if (url.origin !== window.location.origin || url.pathname !== '/' || !url.hash || !document.getElementById(url.hash.slice(1))) return
       event.preventDefault()
       window.history.pushState(null, '', url.hash)
+      window.dispatchEvent(new Event('jewel-section-change'))
       focusSection(url.hash, true)
     }
     const onHash = () => focusSection(window.location.hash, false)
+    const onPlansReady = () => { if (window.location.hash === '#plans') focusSection('#plans', false) }
     const frame = requestAnimationFrame(onHash)
     document.addEventListener('click', navigate)
     window.addEventListener('hashchange', onHash)
     window.addEventListener('popstate', onHash)
-    return () => { cancelAnimationFrame(frame); document.removeEventListener('click', navigate); window.removeEventListener('hashchange', onHash); window.removeEventListener('popstate', onHash) }
+    window.addEventListener('jewel-plans-ready', onPlansReady)
+    return () => { cancelAnimationFrame(frame); document.removeEventListener('click', navigate); window.removeEventListener('hashchange', onHash); window.removeEventListener('popstate', onHash); window.removeEventListener('jewel-plans-ready', onPlansReady) }
   }, [])
   return (
     <main className="app-shell landing-page">
       <SiteHeader />
-      <section className="hero" id="top">
+      <section className="hero" id="top" tabIndex={-1}>
         <div className="hero-content">
           <p className="eyebrow"><span /> JEWELLERY PHOTOS, MADE SIMPLE</p>
           <h1>Your jewellery.<br />A whole new<br />look.</h1>
@@ -589,7 +608,7 @@ function LandingPage() {
           <div className="hero-footnote"><span className="mini-gem"><StudioIcon name="gem" /></span><p>Your piece comes first.<br /><strong>Check every detail before sharing.</strong></p></div>
         </div>
         <div className="hero-reference-mosaic">
-          <figure className="hero-model-reference"><StylingPhoto index={1} alt="Traditional red outfit with gold jewellery in warm light" priority /><figcaption>Traditional styling example</figcaption></figure>
+          <figure className="hero-model-reference"><img className="hero-generated-model" src="/images/example-model-result.png" alt="Our generated model image showing the gold jewellery worn with a cream sari" fetchPriority="high" /></figure>
           <figure className="hero-detail-reference"><StylingPhoto index={2} alt="Smiling model wearing a gold necklace and earrings" priority /><figcaption>A natural smile. A closer look.</figcaption></figure>
         </div>
       </section>
@@ -613,7 +632,8 @@ function LandingPage() {
         <div className="gallery-invitation"><p>Your jewellery, worn by a model or shown on its own.</p><a className="hero-cta" href="/studio">Choose your look</a></div>
       </section>
       <aside className="small-style-example" aria-label="More styling ideas"><figure><StylingPhoto index={4} alt="Gold necklaces worn with a pink sari, shown at a smaller size" /><figcaption>Styling example</figcaption></figure><div><p className="eyebrow">ANOTHER LOOK TO TRY</p><h2>Soft colour. Warm gold.</h2><p>A pink sari and gentle light for a festive look.</p><a className="hero-link" href="/studio">Try your own style</a></div></aside>
-      <section className="pilot-section" id="access" aria-labelledby="access-heading"><div><p className="eyebrow">EARLY ACCESS</p><h2 id="access-heading">Start with one piece.</h2><p>Sign in to keep your photos and requests together. Image creation is available when the studio has live generation enabled.</p></div><a className="hero-cta" href="/studio">Open dashboard</a></section>
+      <PlansSection />
+      <section className="pilot-section" id="access" aria-labelledby="access-heading"><div><p className="eyebrow">EARLY ACCESS</p><h2 id="access-heading">Start with one piece.</h2><p>Sign in to keep your photos and requests together. Image creation is available when the studio has live generation enabled.</p></div><a className="hero-cta" href="/studio">Generate image</a></section>
       <SiteFooter />
     </main>
   )
@@ -624,13 +644,13 @@ function PrivacyPage() {
     <p className="eyebrow">JEWEL STUDIO PREVIEW</p><h1>Your photos and account</h1>
     <h2>What we store</h2><p>Your account profile, jewelry photos, styling preferences, request status, and any generated results are used to provide your workspace. Firebase handles sign-in. The backend uses Supabase for account records and private file storage.</p>
     <h2>Image processing</h2><p>The current preview assembles an image brief in mock mode. When live generation is enabled, your photo and selected preferences are sent to the image-generation provider to produce a result.</p>
-    <h2>Access and deletion</h2><p>Your photos and results are available through your signed-in account. Use Delete this request in the dashboard to remove a finished request from your account. Private-file cleanup runs periodically while the service is active. Shared files remain available to other requests that still use them.</p>
+    <h2>Access and deletion</h2><p>Your photos and results are available through your signed-in account. Use Delete this request in Generate image to remove a finished request from your account. Private-file cleanup runs periodically while the service is active. Shared files remain available to other requests that still use them.</p>
     <h2>Retention</h2><p>New preview requests are scheduled for removal after 30 days. Cleanup can be delayed while the free hosting service is asleep. Historical imports and backup copies are managed separately by the studio operator. For account deletion or questions about these copies, contact the person who invited you to the preview.</p>
     <h2>Your shop and customer details</h2><p>Shop owners link Google and verify a phone number. We store their shop name, verified contact details and onboarding consent to manage the shop. Customers can browse without signing up. To save favourites or request a callback, customers verify a phone and agree to share their name and number with that shop and Jewel Studio. Shops can see only their own customers; authorised platform administrators can see platform leads. Promotional messages require a separate optional opt-in.</p>
     <h2>Published catalogs</h2><p>Publishing a product creates a separate catalog image. Deleting a generation request or its history does not remove a published catalog image. Unpublish products and collections from Catalog, or unpublish your shop from My shop, to stop new public access. Images already downloaded by someone else cannot be recalled.</p>
     <h2>Your credits</h2><p>New shop owners receive 10 welcome credits once, after Google and phone verification and shop setup. Customer signup does not receive credits. Existing balances are kept. We save your credit balance and activity in your account. Deleting an image does not delete this activity or return the credit for a completed image. For removal of shop, customer or account records, contact the shop or the person who invited you. These records stay until the operator processes removal; generation-history cleanup does not remove them.</p>
     <h2>Browser storage</h2><p>Firebase uses browser storage to keep you signed in. A pending email address may be kept in the current browser tab to finish email-link sign-in.</p>
-    <a className="hero-cta" href="/studio">Open your dashboard</a>
+    <a className="hero-cta" href="/studio">Generate an image</a>
   </article><SiteFooter /></main>
 }
 

@@ -46,6 +46,18 @@ home-screen installation are included during beta. `/wallet` and `/plans` show
 credits and planned launch offers; checkout remains disabled. Platform leads at
 `/admin/leads` require an explicit backend administrator UID allowlist.
 
+Each customer shop has a landing page with public shop details, catalog imagery,
+a hamburger category menu, and 22K/24K gold rates entered daily by the shopkeeper
+in INR per gram. Categories reflect published products; dated rates clearly show
+when they are older than today. Owners edit these from My shop. See the
+[customer storefront guide](jewel-catalog-mvp/docs/CUSTOMER_STOREFRONT.md).
+
+Generate image links directly to the catalog and a private shop preview in a new
+tab, preserving the current upload. After saving a completed result, the preview
+opens its category and highlights the saved image. Owners can preview drafts and
+unpublished shops; customer access still requires publication. See the
+[generation-to-shop workflow](jewel-catalog-mvp/docs/GENERATION_TO_SHOP.md).
+
 ## Requirements
 
 - Node.js 20.19+ or 22.12+ and npm.

@@ -66,7 +66,7 @@ TypeScript enables strict and unused-code checks. There is no configured formatt
 
 ## Testing Guidelines
 
-Backend tests use Python's standard-library unittest with httpx ASGI requests, temporary storage, and fake provider output. They cover upload validation, preference persistence and rejection, product/model prompts, terminal mock and failure states, original/result retrieval, and the WhatsApp mock conversation. Do not use development data or paid provider calls in routine tests. Security tests cover missing/invalid/revoked tokens, unverified email, owner isolation, profile separation, and legacy migration. Firebase Authentication emulation uses a demo project without real SMS or email; never enable emulator settings on production. The current suite contains 58 backend tests across SQLite and simulated Supabase, including cloud failure and migration checks. There is no automated frontend test framework or coverage threshold. Prior browser checks used the official Auth emulator for Google, email-link, and phone signup without real messages; production provider delivery still needs verification.
+Backend tests use Python's standard-library unittest with httpx ASGI requests, temporary storage, and fake provider output. They cover upload validation, preference persistence and rejection, product/model prompts, terminal mock and failure states, original/result retrieval, and the WhatsApp mock conversation. Do not use development data or paid provider calls in routine tests. Security tests cover missing/invalid/revoked tokens, unverified email, owner isolation, profile separation, and legacy migration. Firebase Authentication emulation uses a demo project without real SMS or email; never enable emulator settings on production. The current suite contains 103 backend tests across SQLite and simulated Supabase, including cloud failure, migration, business-suite, caching and customer storefront checks. There is no automated frontend test framework or coverage threshold. Prior browser checks used the official Auth emulator for Google, email-link, and phone signup without real messages; production provider delivery still needs verification.
 
 For frontend changes, run `npm run build`. For backend changes, run the relevant unittest checks and verify `/health`. For flow changes, manually exercise upload, all presentation modes, conditional questions, review/edit/confirm, mock completion, and failure recovery. Check refresh/history restoration, original/result comparison, polling cancellation, and desktop/phone layouts. Verify unavailable services offer a status recheck instead of encouraging duplicate submissions. Include screenshots for UI changes and record observed verification results and limitations in the PR.
 
@@ -191,3 +191,55 @@ optional price and publication state. Adding/updating a catalog product costs no
 extra credit. Preserve owner checks and keep mock/unfinished jobs ineligible.
 See `jewel-catalog-mvp/docs/FREE_TESTING.md`. Never register a real person's number
 as a production test number or treat emulator verification as real phone ownership.
+
+
+## Public Navigation and Account Tools
+
+The public homepage combines Home, How it works (`/#how-it-works`), Examples
+(`/#gallery`), and Plans (`/#plans`). Keep plans as a reusable homepage section;
+legacy `/plans` links redirect to `/#plans`. The protected `/studio` navigation
+label is Generate image. Keep Wallet and shop/catalog/customer tools in the
+signed-in profile dialog; admin links remain role-gated. Wallet balance and
+ownership/credit rules are unchanged, and buying credits remains disabled.
+
+## Caching
+
+See `jewel-catalog-mvp/docs/CACHING.md`. Cache only explicitly public responses.
+Plans use a 60-second browser/server cache with ETag revalidation. Shop icon
+renders have a bounded process-local five-minute cache; check publication on
+every request before returning a cached render. Private/account responses,
+catalog content, contacts and generation settings remain `no-store`. Preserve
+the shop worker's shell-only caching. Firebase Hosting revalidates HTML and
+unhashed marketing images; fingerprinted assets retain long-lived immutable
+caching. Hosting rules require deployment and do not configure Vite's dev server.
+
+## Customer Shop Landing Page
+
+`/shop/{slug}/` is the customer welcome page reached by the shop QR. Preserve
+anonymous browsing, the hamburger category dialog and shareable category query
+links. Categories and hero/category images come only from published products.
+`ShopFrontSettings.tsx` edits public shop details and dated 22K/24K INR-per-gram
+rates through owner-scoped PUT `/suite/owner/storefront`. They live in existing
+shop JSON on SQLite/Supabase; no new SQL migration is needed. Shop renaming and
+publication changes must preserve these fields. Never publish the owner's
+verified contact claims automatically; only the explicitly entered public number
+belongs on the customer page. Rate dates use India time, reject future dates and
+show an older-date warning rather than today's label. Rates are shop-entered,
+never represented as an automatic market feed. Public catalogs remain network-only
+and refresh on return to a visible tab and every minute while visible; failed
+refreshes remove displayed catalog content. Keep image generation and QR hosting
+guards unchanged. See `jewel-catalog-mvp/docs/CUSTOMER_STOREFRONT.md`.
+
+## Generation to Catalog Preview
+
+The studio exposes My shop catalog and Preview my shop in a new tab so selected
+uploads and active requests remain in place. Completed results/history still use
+Add to my shop app; after saving, Preview image in my shop opens the selected
+category and highlights the saved product. Mock/unfinished results stay ineligible.
+`/business/preview` is an authenticated owner view of the customer layout, including
+draft products and unpublished shops. Use owner-scoped catalog/image APIs and
+revoked-on-unmount blob URLs; never route private images through public endpoints,
+install the public PWA from preview, or allow customer actions there. The public
+`/shop/{slug}/` retains publication checks. Keep AddToShop's close handler guarded
+against queued cleanup close events when React StrictMode reopens the dialog.
+See `jewel-catalog-mvp/docs/GENERATION_TO_SHOP.md` for the workflow and verification.

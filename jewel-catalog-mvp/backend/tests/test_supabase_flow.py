@@ -11,6 +11,27 @@ import test_catalog_flow as local_tests
 
 
 class SupabaseFlowTests(local_tests.CatalogFlowTests):
+    async def test_storefront_details_use_cloud_shop_data_and_fail_closed(self):
+        import datetime
+        from app.routers.suite import key
+        sid = key('shop', self.user.uid)
+        slug = 'cloud-jewels--' + sid
+        self.tables['shops'].append({'id': sid, 'shop_id': sid, 'owner_id': self.user.uid,
+            'created_at': 1, 'data': json.dumps({'name': 'Cloud Jewels', 'slug': slug,
+                'colour': '#516343', 'published': True, 'internal_note': 'never public'})})
+        today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat()
+        saved = await self.client.put('/suite/owner/storefront', json={
+            'description': 'Cloud shop details', 'rate_22k': '8500.25', 'rate_date': today})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.main.app.dependency_overrides.clear()
+        public = await self.client.get('/suite/public/' + slug)
+        self.assertEqual(public.json()['shop']['details']['description'], 'Cloud shop details')
+        self.assertEqual(public.json()['shop']['gold_rates']['rate_22k'], '8500.25')
+        self.assertNotIn('internal_note', public.text)
+        self.assertNotIn('never public', public.text)
+        self.outage = True
+        self.assertEqual((await self.client.get('/suite/public/' + slug)).status_code, 503)
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.tables = {'jobs': [], 'users': [], 'mock_sessions': []}

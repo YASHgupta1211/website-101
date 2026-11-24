@@ -6,17 +6,19 @@ import os
 import re
 import time
 from decimal import Decimal
+from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from urllib.parse import urlparse
 
 import qrcode
 from PIL import Image, ImageDraw, ImageFont
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.auth import AuthUser, require_user, require_verified_user
 from app.persistence import get_repository
 from app.suite_store import SuiteStore
 from app.supabase_backend import get_files
+from app.public_cache import icon_cache
 
 router = APIRouter(prefix='/suite', tags=['Shop catalogs'])
 
@@ -121,6 +123,26 @@ class ShopBody(Body):
     lead_consent: bool
 
 
+class StorefrontBody(Body):
+    description: str = Field(default='', max_length=500)
+    address: str = Field(default='', max_length=300)
+    opening_hours: str = Field(default='', max_length=160)
+    contact_phone: str = Field(default='', pattern=r'^(\+[1-9]\d{7,14})?$')
+    rate_22k: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+    rate_24k: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+    rate_date: date | None = None
+
+    @model_validator(mode='after')
+    def dated_rates(self):
+        has_rates = self.rate_22k is not None or self.rate_24k is not None
+        if has_rates != (self.rate_date is not None):
+            raise ValueError('Set a date with your gold rates, or clear both rates and the date.')
+        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        if self.rate_date and self.rate_date > today:
+            raise ValueError('Gold rates cannot have a future date.')
+        return self
+
+
 class ProductBody(Body):
     job_id: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=100)
@@ -166,12 +188,28 @@ def onboard(body: ShopBody, user: AuthUser = Depends(require_verified_user)):
     old = store().rows('shops', owner_id=user.uid)
     sid = key('shop', user.uid)
     slug = old[0]['data']['slug'] if old else (re.sub('[^a-z0-9]+', '-', body.name.lower()).strip('-')[:40] or 'jewellery') + '--' + sid
-    data = {'name': body.name, 'slug': slug, 'colour': body.colour, 'published': body.published}
+    data = {**(old[0]['data'] if old else {}), 'name': body.name, 'slug': slug, 'colour': body.colour, 'published': body.published}
     shop = record('shops', sid, user.uid, sid, data)
     lead = record('owner_leads', sid, user.uid, user.uid, {'name': user.name, 'email': user.email, 'phone': user.phone, 'shop_name': body.name, 'consent_version': 'shop-contact-v1', 'verified_at': int(time.time())})
     result = store().onboard(shop, lead, user.phone)
     if result['conflict']:
         raise HTTPException(409, 'This number is linked to another shop account. Sign in to that account; no accounts were merged.')
+    return flat(shop)
+
+
+@router.put('/owner/storefront')
+def update_storefront(body: StorefrontBody, user: AuthUser = Depends(require_verified_user)):
+    shop = own_shop(user)
+    shop['data']['details'] = body.model_dump(include={'description', 'address', 'opening_hours', 'contact_phone'})
+    old_rates = shop['data'].get('gold_rates')
+    rates = {'rate_22k': str(body.rate_22k) if body.rate_22k is not None else None,
+             'rate_24k': str(body.rate_24k) if body.rate_24k is not None else None,
+             'date': body.rate_date.isoformat()} if body.rate_date else None
+    if rates:
+        unchanged = old_rates and all(old_rates.get(k) == v for k, v in rates.items())
+        rates['updated_at'] = old_rates['updated_at'] if unchanged else int(time.time())
+    shop['data']['gold_rates'] = rates
+    store().put('shops', shop)
     return flat(shop)
 
 
@@ -282,7 +320,10 @@ def catalog(slug: str, collection: str | None = None):
             raise HTTPException(404, 'This collection is not published.')
         products = [row for row in products if row['id'] in selected['data']['product_ids']]
         products.sort(key=lambda row: selected['data']['product_ids'].index(row['id']))
-    return {'shop': flat(shop), 'collection': {'id': selected['id'], 'name': selected['data']['name']} if selected else None,
+    # Public shop fields are explicit: never expose owner leads or verified contact claims.
+    public = {'id': shop['id'], **{k: shop['data'][k] for k in ('name', 'slug', 'colour', 'published')},
+              'details': shop['data'].get('details', {}), 'gold_rates': shop['data'].get('gold_rates')}
+    return {'shop': public, 'collection': {'id': selected['id'], 'name': selected['data']['name']} if selected else None,
             'products': [{'id': row['id'], **{k: row['data'][k] for k in ('name','category','price')}} for row in products],
             'collections': [{'id': row['id'], 'name': row['data']['name']} for row in collections]}
 
@@ -301,13 +342,18 @@ def app_icon(slug: str, size: int):
     shop = public_shop(slug)
     if size not in (192, 512):
         raise HTTPException(404)
-    image = Image.new('RGB', (size,size), shop['data']['colour'])
-    draw = ImageDraw.Draw(image)
-    initial = next((c.upper() for c in shop['data']['name'] if c.isascii() and c.isalnum()), 'J')
-    draw.text((size/2,size/2), initial, fill='#fffaf0', anchor='mm', font=ImageFont.load_default(size=int(size*.5)))
-    output = BytesIO()
-    image.save(output, format='PNG')
-    return Response(output.getvalue(), media_type='image/png')
+    def render_icon():
+        image = Image.new('RGB', (size, size), shop['data']['colour'])
+        draw = ImageDraw.Draw(image)
+        initial = next((c.upper() for c in shop['data']['name'] if c.isascii() and c.isalnum()), 'J')
+        draw.text((size / 2, size / 2), initial, fill='#fffaf0', anchor='mm', font=ImageFont.load_default(size=int(size * .5)))
+        output = BytesIO()
+        image.save(output, format='PNG')
+        return output.getvalue()
+
+    # Publication is checked above on every request, even when the render is cached.
+    cached = icon_cache.get_or_create((shop['id'], shop['data']['name'], shop['data']['colour'], size), render_icon)
+    return Response(cached.body, media_type='image/png')
 
 
 @router.get('/public/{slug}/manifest.webmanifest')
