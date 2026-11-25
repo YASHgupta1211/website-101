@@ -20,7 +20,7 @@ The application lives in `jewel-catalog-mvp/`.
 - `backend/app/auth.py` verifies Firebase ID tokens (including revocation/disabled-user checks) and enforces verified email or phone ownership. `docs/AUTH_AND_DEPLOYMENT.md` describes setup and public-launch prerequisites.
 - `backend/app/main.py` defines FastAPI startup, upload validation, and job/status/source/result endpoints. `persistence.py` selects SQLite or Supabase repositories; `supabase_backend.py` provides backend-only REST and private object storage. `app/migrate_supabase.py` copies local data without deleting it. `docs/SUPABASE_SETUP.md` and `backend/supabase/migrations/001_catalog.sql` describe cloud setup.
 - `backend/app/services/preferences.py` validates website catalog preferences. `prompt_builder.py` constructs separate product-only and human-model prompts; `image_generation.py` calls the image-edit API.
-- `backend/app/worker.py` polls persisted jobs with atomic claims, expiring leases, and heartbeat renewal. `job_queue` is only a wake-up hint. `job_policy.py` defines quotas and deployment validation; `maintenance.py` handles deletion/retention. `backend/app/routers/whatsapp.py` handles webhook security and account-owned mock conversations.
+- `backend/app/worker.py` processes persisted jobs with atomic claims, expiring leases, and heartbeat renewal; inline polling is the default, with optional Redis/Celery execution via `celery_app.py`. `job_queue` is only a wake-up hint. `job_policy.py` defines quotas and deployment validation; `maintenance.py` handles deletion/retention. `backend/app/routers/whatsapp.py` handles webhook security and account-owned mock conversations.
 - `backend/tests/test_catalog_flow.py` contains automated API/worker tests. `backend/test_pipeline.html` is a legacy manual browser harness without bearer-token support; use authenticated `/docs` or tests for the current API; repository-root `images.jpg` is an existing image asset.
 - Frontend/backend `.env.example` files document configuration. `firebase.json` provides SPA hosting rewrites and a local Auth emulator; it does not represent an active deployment.
 - Runtime data includes `backend/jobs.db`, `backend/uploads/`, and `backend/generated/`. Build output is `dist/`; dependencies and TypeScript build caches are under `node_modules/`.
@@ -66,7 +66,7 @@ TypeScript enables strict and unused-code checks. There is no configured formatt
 
 ## Testing Guidelines
 
-Backend tests use Python's standard-library unittest with httpx ASGI requests, temporary storage, and fake provider output. They cover upload validation, preference persistence and rejection, product/model prompts, terminal mock and failure states, original/result retrieval, and the WhatsApp mock conversation. Do not use development data or paid provider calls in routine tests. Security tests cover missing/invalid/revoked tokens, unverified email, owner isolation, profile separation, and legacy migration. Firebase Authentication emulation uses a demo project without real SMS or email; never enable emulator settings on production. The current suite contains 103 backend tests across SQLite and simulated Supabase, including cloud failure, migration, business-suite, caching and customer storefront checks. There is no automated frontend test framework or coverage threshold. Prior browser checks used the official Auth emulator for Google, email-link, and phone signup without real messages; production provider delivery still needs verification.
+Backend tests use Python's standard-library unittest with httpx ASGI requests, temporary storage, and fake provider output. They cover upload validation, preference persistence and rejection, product/model prompts, terminal mock and failure states, original/result retrieval, and the WhatsApp mock conversation. Do not use development data or paid provider calls in routine tests. Security tests cover missing/invalid/revoked tokens, unverified email, owner isolation, profile separation, and legacy migration. Firebase Authentication emulation uses a demo project without real SMS or email; never enable emulator settings on production. The current suite contains 151 backend tests across SQLite and simulated Supabase, including cloud failure, migration, business-suite, caching and customer storefront checks. There is no automated frontend test framework or coverage threshold. Prior browser checks used the official Auth emulator for Google, email-link, and phone signup without real messages; production provider delivery still needs verification.
 
 For frontend changes, run `npm run build`. For backend changes, run the relevant unittest checks and verify `/health`. For flow changes, manually exercise upload, all presentation modes, conditional questions, review/edit/confirm, mock completion, and failure recovery. Check refresh/history restoration, original/result comparison, polling cancellation, and desktop/phone layouts. Verify unavailable services offer a status recheck instead of encouraging duplicate submissions. Include screenshots for UI changes and record observed verification results and limitations in the PR.
 
@@ -165,7 +165,7 @@ private catalog objects so generation retention cannot remove published images.
 Customers browse anonymously; verified phone + sharing consent gates favourites
 and callbacks. Marketing consent stays optional. No automatic contact is sent.
 Shop manifests use unique stable IDs/scopes. The `/shop/` worker caches shell
-assets only; keep APIs, contacts and catalog content network-only. HTTPS/public
+assets only; keep contacts/private APIs network-only. Public catalog HTTP caching is bounded to 30 seconds as authorized below. HTTPS/public
 origins and real-device installation checks remain deployment prerequisites.
 `/suite/owner/share-link` supplies the canonical customer URL used by both Copy
 link and QR generation. Disable sharing for local/insecure origins, demo Auth and
@@ -205,13 +205,22 @@ ownership/credit rules are unchanged, and buying credits remains disabled.
 ## Caching
 
 See `jewel-catalog-mvp/docs/CACHING.md`. Cache only explicitly public responses.
-Plans use a 60-second browser/server cache with ETag revalidation. Shop icon
-renders have a bounded process-local five-minute cache; check publication on
-every request before returning a cached render. Private/account responses,
-catalog content, contacts and generation settings remain `no-store`. Preserve
-the shop worker's shell-only caching. Firebase Hosting revalidates HTML and
-unhashed marketing images; fingerprinted assets retain long-lived immutable
-caching. Hosting rules require deployment and do not configure Vite's dev server.
+The user explicitly permits up to 30 seconds of stale published shop JSON, rates
+and catalog images, including after unpublishing. Preserve that maximum across
+origin hits, browser and CDN layers; no stale-on-error. Owner mutations invalidate
+origin entries, with shared Redis revisions across API instances. Misses read the
+configured main database/private catalog storage; never fall back from Supabase
+to SQLite. Private accounts, wallets, leads, originals/results and owner previews
+remain no-store. The shop service worker remains shell-only; public HTTP caching
+is separate. Icon access still checks publication on every request before using
+its render cache. Plans have a 60-second browser/shared cache with ETags.
+
+`REDIS_CACHE_URL` enables optional shared public caching, with local bounded
+fallback on Redis failures. Keep it on a separate instance from the Celery broker.
+`deploy/nginx.conf` allowlists only public plans/catalog/image paths for edge
+caching; bypass Authorization/cookies and preserve Origin/query variation. Keep
+all other API paths uncached. Firebase Hosting policies require deployment and
+do not configure Vite. CDN headers alone do not provision an API CDN.
 
 ## Customer Shop Landing Page
 
@@ -225,9 +234,9 @@ publication changes must preserve these fields. Never publish the owner's
 verified contact claims automatically; only the explicitly entered public number
 belongs on the customer page. Rate dates use India time, reject future dates and
 show an older-date warning rather than today's label. Rates are shop-entered,
-never represented as an automatic market feed. Public catalogs remain network-only
-and refresh on return to a visible tab and every minute while visible; failed
-refreshes remove displayed catalog content. Keep image generation and QR hosting
+never represented as an automatic market feed. Public catalogs use browser/CDN/origin caching for up to 30 seconds and refresh
+on return to a visible tab and every minute while visible; failed refreshes
+remove displayed catalog content after a network attempt. Keep image generation and QR hosting
 guards unchanged. See `jewel-catalog-mvp/docs/CUSTOMER_STOREFRONT.md`.
 
 ## Generation to Catalog Preview
@@ -243,3 +252,135 @@ install the public PWA from preview, or allow customer actions there. The public
 `/shop/{slug}/` retains publication checks. Keep AddToShop's close handler guarded
 against queued cleanup close events when React StrictMode reopens the dialog.
 See `jewel-catalog-mvp/docs/GENERATION_TO_SHOP.md` for the workflow and verification.
+
+## Catalog Drag-and-Drop Editing
+
+`CatalogBoard.tsx` supports dragging finished owned generations into the add form,
+reordering product cards, and confirmed catalog removal. Keep phone/keyboard move
+buttons and confirmation before product publication. New drag picks start as drafts.
+PUT `/suite/owner/catalog/order` validates the full unique active product ID set.
+Layout lives in a private `kind=catalog_layout` record in existing collections
+storage; exclude it from collection lists. Public catalog order follows it, while
+explicit collection order stays independent. No SQL migration is needed.
+DELETE `/suite/owner/products/{pid}` marks an owned product removed/unpublished,
+hides its images and visible collection references, and preserves the original
+generation, catalog asset and credits. Available completed generations may be
+added again deliberately. Preserve owner checks, mutation locking, optimistic
+order rollback and authenticated thumbnail blob cleanup. Finished-image drag
+sources allow copy/move compatibility; no source generation is moved or deleted.
+See `jewel-catalog-mvp/docs/CATALOG_EDITING.md`.
+
+The catalog board appears before the product form. Studio's **Drag & drop catalog**
+link targets `#catalog-board`; scroll to it after loading with enough clearance
+for the sticky header. Account-load failures use `AccountAccessNotice`: Check
+again retries without signing out; Sign in again explicitly signs out and opens
+`/signin`. Preserve account gates and do not clear sessions for network failures.
+
+## Global Exception Recovery
+
+Unhandled UI/render/event/promise/bootstrap and preload failures redirect to
+`/error`. Keep RecoveryPage independent of AuthProvider, Firebase, API calls and
+SiteChrome. Use an allowlisted same-origin retry pathname; never place tokens,
+queries, raw exception text or stack traces in recovery links. Preserve shop
+return context, storage-blocked fallback and redirect-loop protection. Expected
+handled API/auth/validation errors retain local recovery controls, and AbortError
+cancellations do not redirect. Do not automatically replay a failed mutation.
+HTTP middleware returns a generic private/no-store JSON 500 and error reference
+for unexpected pre-response exceptions, with CORS only for configured origins.
+Log exception class/reference without sensitive messages. Keep specific HTTP
+statuses and service handlers intact. Worker failures still use job state.
+See `jewel-catalog-mvp/docs/ERROR_RECOVERY.md`.
+
+## Public About, Articles and Video Content
+
+`/about/`, `/learn/` and `/learn/{slug}/` are public marketing routes independent
+of AuthProvider/Firebase/API startup. Keep protected studio/business gates intact.
+`src/content/productContent.ts` owns original guides and future product videos;
+`MarketingPages.tsx` owns their responsive layout. Preserve honest preview limits,
+accurate article dates and editorial-artwork labeling. Do not fabricate company,
+customer or performance claims. The video section is prepared but empty at the
+user's request; show coming soon without a fake player or VideoObject. Real
+videos require actual YouTube IDs, thumbnails, upload dates and transcripts.
+
+`npm run build` prerenders content pages using `scripts/build-content.mjs`; retain
+the generated HTML directory indexes before SPA fallbacks. Hydrate the same React
+components and keep recovery routes independent. `VITE_SITE_URL` must be the real
+public HTTPS origin for canonical URLs, breadcrumbs and sitemap generation; do
+not invent a hostname when unset. Keep metadata/schema aligned with visible text.
+Run `npm run build` and `npm run check:content` after content/layout changes and
+check production-preview hydration, raw HTML and phone navigation. Publishing,
+Search Console/indexing and actual video playback require external verification.
+See `jewel-catalog-mvp/docs/ABOUT_AND_SEO.md`.
+
+## Optional Redis/Celery Job Execution
+
+`JOB_EXECUTOR=inline` remains the default; `celery` requires backend-only
+`CELERY_BROKER_URL`, a separate worker and exactly one Beat scheduler. API startup
+runs neither inline generation nor retention in Celery mode. Website and mock
+WhatsApp submissions notify only after durable persistence; a broker failure must
+not turn an accepted submission into a 500 or trigger duplicate uploads. Beat
+sweeps pending/expired mock work every 15 seconds and schedules hourly retention.
+The database remains authoritative for status, atomic claims, credits and bounded
+retries. Preserve heartbeats, late-ack duplicate safety, source-ready checks and
+non-replay of potentially billed interrupted real attempts. Celery carries job
+references only; JSON-only serialization, no result backend, no account payloads.
+
+`compose.yaml` provides an optional Linux worker/Beat/API, non-evicting persistent
+broker, separate evicting public cache and local edge proxy. It uses mock mode and
+its own shared SQLite/files volume; never point separate workers at independent
+SQLite stores. Hosted separate machines use Supabase/private storage. The free
+launcher explicitly stays inline with Redis disabled. Never expose Redis ports or
+connection secrets to frontend code. No paid Render worker or hosted CDN is
+provisioned automatically. Native Windows Celery is unsupported; use Docker/Linux.
+See `jewel-catalog-mvp/docs/ASYNC_JOBS.md` for commands, checks and limits.
+
+## Database Indexes
+
+SQLite initializes additive indexes from `app/database_indexes.py` only after
+column/table upgrades; preserve records, unique indexes and ownership. Supabase
+uses `006_query_indexes.sql` after 001-005; local PostgreSQL verification does not
+mean the cloud migration is applied. Queue indexes cover active source-ready
+jobs and expired leases; keep the explicit active-status predicate, atomic claim,
+retry timing and interrupted-real handling. SQLite reservations use indexed SQL
+counts/existence under BEGIN IMMEDIATE, preserving error order and disabled
+quotas. Never change ownership or credit rules to improve query plans.
+
+Shop indexes match shop/creation/ID lists and scoped callback limits. Category
+values are JSON filtered in application code; do not add unused expression
+indexes or redundant primary-key/slug lookups. Run backend tests and actual
+query-plan checks. The optional PGlite checker validates SQL 001-006, reruns,
+claim safety and RPC permissions without cloud access. Document hosted migration
+status and index-build locking; see `jewel-catalog-mvp/docs/DATABASE_INDEXES.md`.
+
+## Bulk Generation and Output Types
+
+`/studio` defaults to Bulk & multiple styles; preserve the existing Single image
+flow. `BulkGenerationForm.tsx` takes up to 10 photos (10 MB each, 50 MB input
+combined, 100 MB normalized server limit) with one to four unique output types
+per photo: standard product, product Close-up, Female model and Male model.
+All five guided choices remain available per selected output. Product/close-up
+model controls are disabled and omitted from requests. Save answers for every
+photo, then review all output types/counts/credit cost before confirmation.
+Only completed outputs support download and Add to my shop app.
+
+POST `/batches` atomically reserves all child jobs/credits, writes each source
+once, then activates all rows only when sources are durable. One credit per real
+output; mock batches are free. `expected_mode` prevents an outdated free quote
+from becoming a paid request. Enabled daily quotas count outputs; cooldown is
+once per batch and active limits count distinct batch IDs or ungrouped job IDs.
+This supersedes earlier one-active-row wording. Preserve single job behavior,
+atomic credit rollback, error priority, idempotence and interrupted-real safety.
+
+GET/DELETE `/batches/{id}` enforce the verified owner and no-store. DELETE only
+cancels unactivated uploads, refunding once; it cannot cancel billable processing.
+Ambiguous upload retries use the same key and frozen brief. Never automatically
+resubmit a failed real output. Local source writes use atomic replacement. Keep
+shared-original retention checks so deleting one output cannot remove its siblings'
+source. Group tracking restores via backend-owned latest-history references;
+never persist private drafts or identity to browser-local storage.
+
+SQLite initializes the nullable batch column/index. Supabase needs SQL 007 after
+001-006 before bulk operations; no silent fallback. Deploy API and workers together
+for close-up prompts. SQL 007 is locally verified, not applied to live Supabase.
+The optional PostgreSQL checker verifies reservations, credits and RPC grants.
+See `jewel-catalog-mvp/docs/BULK_GENERATION.md` for API, limits and verification.

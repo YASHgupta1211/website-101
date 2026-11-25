@@ -55,6 +55,7 @@ export function SiteHeader({ studio = false }: { studio?: boolean }) {
         <a className="section-nav-link" href="/#how-it-works" aria-current={currentSection('#how-it-works')}>How it works</a>
         <a className="section-nav-link" href="/#gallery" aria-current={currentSection('#gallery')}>Examples</a>
         <a className="section-nav-link" href="/#plans" aria-current={currentSection('#plans')}>Plans</a>
+        <a className="section-nav-link" href="/about/">About us</a>
         <a className="dashboard-nav-link" href="/studio" aria-current={studio ? 'page' : undefined}>Generate image</a>
       </nav>
       {user ? <button ref={profileButton} className="profile-avatar" type="button" aria-label={displayName ? `View profile for ${displayName}` : 'Open your account'} aria-haspopup="dialog" onClick={() => { setDraft({ name: profile?.name || user.displayName || '', business: profile?.business || '' }); setFeedback(''); setOpen(true) }}>
@@ -91,5 +92,5 @@ export function SiteHeader({ studio = false }: { studio?: boolean }) {
 }
 
 export function SiteFooter() {
-  return <footer className="footer"><a className="brand footer-brand" href="/">jewel<span className="brand-light">studio</span></a><a href="/privacy">Privacy & photos</a><a href="/studio">Generate image</a></footer>
+  return <footer className="footer"><a className="brand footer-brand" href="/">jewel<span className="brand-light">studio</span></a><a href="/about/">About us</a><a href="/learn/">Product guides</a><a href="/privacy">Privacy & photos</a><a href="/studio">Generate image</a></footer>
 }

@@ -176,3 +176,8 @@ created by these code changes. Configure and verify those external resources
 before advertising working signup or public generation.
 
 See [the free-preview launch plan](LAUNCH_PLAN.md) for current implementation status, deployment order, retention controls, and remaining external setup.
+
+Bulk photo/multiple-style generation requires Supabase SQL 007 after 001-006,
+matching API/worker deployments, and proxy upload limits of at least 51 MB for
+POST `/batches`. Keep mock generation until deliberately enabled. See
+[bulk-generation setup and credit guarantees](BULK_GENERATION.md).

@@ -8,7 +8,8 @@ from contextlib import closing
 from pathlib import Path
 
 from app.supabase_backend import SupabaseRepository
-from app.job_policy import SubmissionError, check_submission
+from app.job_policy import SubmissionError
+from app.database_indexes import initialize_job_indexes
 from app.wallet import SQLITE_SCHEMA
 
 
@@ -58,7 +59,7 @@ class SQLiteRepository:
         with closing(sqlite3.connect(self.path)) as conn, conn:
             columns = {row[1] for row in conn.execute('PRAGMA table_info(jobs)')}
             for column, declaration in {
-                'request_key': 'TEXT', 'request_hash': 'TEXT',
+                'batch_id': 'TEXT', 'request_key': 'TEXT', 'request_hash': 'TEXT',
                 'deleted_at': 'INTEGER NOT NULL DEFAULT 0', 'purged_at': 'INTEGER NOT NULL DEFAULT 0',
                 'submitted_at': 'INTEGER NOT NULL DEFAULT 0',
                 'source_ready': 'INTEGER NOT NULL DEFAULT 1',
@@ -80,6 +81,7 @@ class SQLiteRepository:
             columns = {row[1] for row in conn.execute('PRAGMA table_info(mock_sessions)')}
             if 'owner_id' not in columns:
                 conn.execute('ALTER TABLE mock_sessions ADD COLUMN owner_id TEXT')
+            initialize_job_indexes(conn)
         with closing(sqlite3.connect(self.path)) as conn:
             conn.executescript(SQLITE_SCHEMA)
         from app.suite_store import initialize_suite
@@ -101,8 +103,7 @@ class SQLiteRepository:
                     if row['deleted_at'] or row['request_hash'] != job['request_hash']:
                         raise SubmissionError('IDEMPOTENCY_MISMATCH')
                     return dict(row), False
-            rows = [dict(row) for row in conn.execute('SELECT owner_id, status, submitted_at FROM jobs')]
-            check_submission(rows, job['owner_id'], now, limits)
+            self._check_submission(conn, job['owner_id'], now, limits)
             saved = {**job, 'submitted_at': now}
             columns = ', '.join(saved)
             try:
@@ -112,6 +113,73 @@ class SQLiteRepository:
                     raise SubmissionError('INSUFFICIENT_CREDITS') from None
                 raise
         return self.get_job(job['job_id']), True
+
+    @staticmethod
+    def _check_submission(conn, owner_id, now, limits, count=1):
+        # Keep the reservation's BEGIN IMMEDIATE lock and existing error order.
+        # Only read counts/existence through indexes, never all historical jobs.
+        today = now - now % 86400
+        if limits.daily_user and conn.execute(
+            'SELECT count(*) FROM jobs WHERE owner_id=? AND submitted_at>=?', (owner_id, today)
+        ).fetchone()[0] + count > limits.daily_user:
+            raise SubmissionError('DAILY_LIMIT')
+        if limits.daily_global and conn.execute(
+            'SELECT count(*) FROM jobs WHERE submitted_at>=?', (today,)
+        ).fetchone()[0] + count > limits.daily_global:
+            raise SubmissionError('GLOBAL_LIMIT')
+        if limits.interval_seconds and conn.execute(
+            'SELECT 1 FROM jobs WHERE owner_id=? AND submitted_at>? LIMIT 1', (owner_id, now - limits.interval_seconds)
+        ).fetchone():
+            raise SubmissionError('RATE_LIMIT')
+        active = conn.execute(
+            "SELECT count(DISTINCT coalesce(batch_id,job_id)) FROM jobs WHERE owner_id=? AND status IN ('received','queued','processing')", (owner_id,)
+        ).fetchone()[0]
+        if active >= limits.active_user:
+            raise SubmissionError('ACTIVE_LIMIT')
+
+    def reserve_batch(self, jobs, batch_id, fingerprint, limits):
+        owner = jobs[0]['owner_id']
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.row_factory = sqlite3.Row
+            existing = [dict(row) for row in conn.execute('SELECT * FROM jobs WHERE owner_id=? AND batch_id=? ORDER BY created_at,job_id', (owner, batch_id))]
+            if existing:
+                if len(existing) != len(jobs) or any(row['deleted_at'] or row['request_hash'] != fingerprint for row in existing):
+                    raise SubmissionError('IDEMPOTENCY_MISMATCH')
+                return existing, False
+            now = int(time.time())
+            self._check_submission(conn, owner, now, limits, len(jobs))
+            try:
+                for job in jobs:
+                    saved = {**job, 'batch_id': batch_id, 'request_hash': fingerprint, 'submitted_at': now}
+                    columns = ', '.join(saved)
+                    conn.execute(f"INSERT INTO jobs ({columns}) VALUES ({', '.join('?' for _ in saved)})", tuple(saved.values()))
+            except sqlite3.IntegrityError as error:
+                if str(error) == 'INSUFFICIENT_CREDITS':
+                    raise SubmissionError('INSUFFICIENT_CREDITS') from None
+                raise
+        return self.get_batch_jobs(batch_id, owner), True
+
+    def get_batch_jobs(self, batch_id, owner):
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(row) for row in conn.execute('SELECT * FROM jobs WHERE owner_id=? AND batch_id=? AND deleted_at=0 ORDER BY created_at,job_id', (owner, batch_id))]
+
+    def activate_batch(self, batch_id, owner):
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if conn.execute("SELECT 1 FROM jobs WHERE batch_id=? AND owner_id=? AND status='received' AND image_path='' LIMIT 1", (batch_id, owner)).fetchone():
+                raise ValueError('Batch sources are not ready.')
+            conn.execute("UPDATE jobs SET source_ready=1 WHERE batch_id=? AND owner_id=? AND status='received'", (batch_id, owner))
+
+    def cancel_batch_upload(self, batch_id, owner):
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            rows = conn.execute('SELECT status,source_ready FROM jobs WHERE batch_id=? AND owner_id=?', (batch_id, owner)).fetchall()
+            if not rows or any(ready or status not in ('received','queued','failed') for status, ready in rows):
+                return False
+            conn.execute("UPDATE jobs SET status='failed',error_code='UPLOAD_CANCELLED' WHERE batch_id=? AND owner_id=? AND source_ready=0 AND status IN ('received','queued')", (batch_id, owner))
+        return True
 
     def get_wallet(self, owner_id):
         with closing(sqlite3.connect(self.path)) as conn, conn:
@@ -139,7 +207,7 @@ class SQLiteRepository:
             # A real provider request may already have been billed. Do not replay it.
             conn.execute("UPDATE jobs SET status='failed', error_code='INTERRUPTED_REAL_GENERATION', lease_token=NULL WHERE status='processing' AND generation_mode='real' AND lease_until < ?", (now,))
             conn.execute("UPDATE jobs SET status='failed', error_code='UPLOAD_INTERRUPTED' WHERE status IN ('received','queued') AND source_ready=0 AND submitted_at < ?", (now - 1800,))
-            query = "SELECT * FROM jobs WHERE deleted_at=0 AND source_ready=1 AND available_at<=? AND (status IN ('received','queued') OR (status='processing' AND lease_until<? AND generation_mode='mock'))"
+            query = "SELECT * FROM jobs WHERE deleted_at=0 AND source_ready=1 AND status IN ('received','queued','processing') AND available_at<=? AND (status IN ('received','queued') OR (status='processing' AND lease_until<? AND generation_mode='mock'))"
             values = [now, now]
             if job_id:
                 query += ' AND job_id=?'

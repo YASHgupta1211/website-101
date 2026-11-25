@@ -12,31 +12,17 @@ import { SiteHeader, SiteFooter } from './SiteChrome'
 import { useAuth } from './AuthContext'
 import { AuthPage } from './AuthPage'
 import { apiFetch } from './api'
+import { type ModelType, type Preferences, type SavedJob, type JobStatus, DEFAULT_PREFERENCES } from './generationTypes'
+import { PreferenceSummary, SelectField, ExtraWishes } from './GenerationQuestions'
+import { BulkGenerationForm } from './BulkGenerationForm'
 import { WalletPage, PlansPage, PlansSection } from './WalletPage'
 import { AddToShop } from './AddToShop'
 import { shopPreviewUrl } from './shopLinks'
+import { AccountAccessNotice } from './AccountAccessNotice'
 const BusinessPage = lazy(() => import('./BusinessPage').then(module => ({ default: module.BusinessPage })))
 const Storefront = lazy(() => import('./Storefront').then(module => ({ default: module.Storefront })))
 function BusinessView() { return <Suspense fallback={<p role="status">Opening your shop tools...</p>}><BusinessPage /></Suspense> }
 
-type ModelType = 'Product only' | 'Female' | 'Male'
-type Preferences = {
-  model_type: ModelType
-  background?: string
-  use_case?: string
-  age_range: string
-  skin_tone: string
-  outfit: string
-  notes?: string
-}
-type JobStatus = 'received' | 'queued' | 'processing' | 'completed' | 'failed' | 'mock_completed'
-type SavedJob = {
-  id: string
-  filename: string
-  createdAt: number
-  status: JobStatus
-  preferences: Preferences
-}
 type ImageFile = { file: File; url: string }
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -50,10 +36,7 @@ const STATUS_LABELS: Record<JobStatus, string> = {
   received: 'Queued', queued: 'Queued', processing: 'Generating',
   completed: 'Ready', failed: 'Generation failed', mock_completed: 'Preview mode complete',
 }
-const DEFAULT_PREFERENCES: Preferences = {
-  model_type: 'Product only', use_case: 'Product catalog', age_range: '20-25',
-  skin_tone: 'Choose for me', outfit: 'Traditional',
-}
+
 
 function PrivateImage({ path, alt, reload, onError }: {
   path: string; alt: string; reload: number; onError: () => void
@@ -100,58 +83,6 @@ function StudioIcon({ name, className = '' }: { name: 'spark' | 'upload' | 'gem'
   return <svg className={`studio-icon ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>
 }
 
-function PreferenceSummary({ preferences }: { preferences: Preferences }) {
-  return (
-    <dl className="preference-summary">
-      <div><dt>Presentation</dt><dd>{preferences.model_type === 'Product only' ? 'Product only' : `${preferences.model_type} model`}</dd></div>
-      {preferences.use_case ? <div><dt>Image use</dt><dd>{preferences.use_case}</dd></div> : preferences.background && <div><dt>Background</dt><dd>{preferences.background}</dd></div>}
-      {preferences.model_type !== 'Product only' && <>
-        <div><dt>Age range</dt><dd>{preferences.age_range}</dd></div>
-        <div><dt>Skin tone</dt><dd>{preferences.skin_tone}</dd></div>
-        <div><dt>Outfit</dt><dd>{preferences.outfit}</dd></div>
-      </>}
-      {preferences.notes && <div><dt>Your wishes</dt><dd>{preferences.notes}</dd></div>}
-    </dl>
-  )
-}
-
-function SelectField({ label, value, options, onChange, disabled = false }: {
-  label: string; value: string; options: string[]; onChange: (value: string) => void; disabled?: boolean
-}) {
-  return (
-    <label className="select-field">
-      <span>{label}</span>
-      <select value={disabled ? '' : value} disabled={disabled} onChange={event => onChange(event.target.value)}>
-        {disabled ? <option value="">Not applicable for product-only</option> : options.map(option => <option key={option}>{option}</option>)}
-      </select>
-    </label>
-  )
-}
-
-function ExtraWishes({ value, onSave, modelType, disabled }: { value: string; onSave: (value: string) => void; modelType: ModelType; disabled: boolean }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const [draft, setDraft] = useState(value)
-  const suggestions = modelType === 'Product only'
-    ? ['A plain cream background', 'Soft light with gentle shadows', 'A festive red backdrop']
-    : modelType === 'Female'
-      ? ['Bengali bridal styling with a red-and-white sari', 'Tamil festive styling with a silk sari and jasmine flowers', 'Kerala festive styling with a cream-and-gold sari', 'A graceful pose with a natural smile']
-      : ['Bengali festive styling with a kurta', 'Tamil festive styling with a silk shirt and veshti', 'Kerala festive styling with a cream-and-gold mundu', 'A relaxed pose with a natural smile']
-  return <div className="extra-wishes">
-    <button type="button" className="text-button" disabled={disabled} aria-haspopup="dialog" onClick={() => { setDraft(value); dialog.current?.showModal() }}>{value ? 'Edit your extra wishes' : '+ Add extra wishes (optional)'}</button>
-    <p className="field-help">{value || 'Want a regional look, a special colour or a different pose? Tell us here.'}</p>
-    <dialog ref={dialog} className="profile-dialog wishes-dialog" aria-labelledby="wishes-title" aria-describedby="wishes-help">
-      <div className="profile-dialog-heading"><h2 id="wishes-title">Tell us what you would like</h2><button type="button" className="text-button" onClick={() => dialog.current?.close()}>Cancel</button></div>
-      <p id="wishes-help">Describe the outfit, regional style, colours, pose or setting. Your jewellery stays the same. Leave this blank if you have no extra wishes.</p>
-      <p className="wishes-label">Try an idea below, then make it your own:</p>
-      <div className="wishes-suggestions">{suggestions.map(idea => <button type="button" key={idea} onClick={() => setDraft(current => (current ? `${current}; ${idea}` : idea).slice(0, 400))}>{idea}</button>)}</div>
-      <label className="wishes-label" htmlFor="wishes-input">Your wishes</label>
-      <textarea autoFocus id="wishes-input" value={draft} maxLength={400} rows={5} placeholder="For example: a South Indian festive look, soft light and a gentle smile." onChange={event => setDraft(event.target.value)} />
-      <p className="field-help">{draft.length}/400 characters. Ask for styling, not changes to the jewellery.</p>
-      <div className="history-preview-actions"><button type="button" className="text-button" onClick={() => setDraft('')}>Clear text</button><button type="button" className="primary-button" onClick={() => { onSave(draft.trim()); dialog.current?.close() }}>Save wishes</button></div>
-    </dialog>
-  </div>
-}
-
 function StudioPage() {
   const { profile, wallet, walletError, refreshWallet, account } = useAuth()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -160,6 +91,8 @@ function StudioPage() {
   const submittingRef = useRef(false)
   const requestKey = useRef(crypto.randomUUID())
   const uploadController = useRef<AbortController | null>(null)
+  const [uploadMode, setUploadMode] = useState<'single' | 'bulk'>('bulk')
+  const [bulkBusy, setBulkBusy] = useState(false)
   const [source, setSource] = useState<ImageFile | null>(null)
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFERENCES)
   const [history, setHistory] = useState<SavedJob[]>([])
@@ -204,10 +137,10 @@ function StudioPage() {
     setHistoryError('')
     void apiFetch('/jobs', { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error('History unavailable')
-      const jobs = await response.json() as { job_id: string; filename: string; created_at: string; status: JobStatus; preferences: Partial<Preferences> }[]
+      const jobs = await response.json() as { job_id: string; filename: string; created_at: string; status: JobStatus; batch_id?: string; preferences: Partial<Preferences> }[]
       if (controller.signal.aborted) return
       const restored = jobs.map(job => ({
-        id: job.job_id, filename: job.filename, createdAt: Date.parse(job.created_at) || 0,
+        id: job.job_id, batchId: job.batch_id, filename: job.filename, createdAt: Date.parse(job.created_at) || 0,
         status: job.status, preferences: { ...DEFAULT_PREFERENCES, ...job.preferences, use_case: job.preferences.use_case },
       }))
       setHistory(items => [...items, ...restored.filter(job => !items.some(item => item.id === job.id))].slice(0, 12))
@@ -405,7 +338,7 @@ function StudioPage() {
           <p className="sidebar-label">YOUR WORKSPACE</p>
           <a className="sidebar-link active" href="#studio" aria-current="location"><StudioIcon name="spark" />Create an image</a>
           <a className="sidebar-link" href="#requests"><StudioIcon name="image" />Recent requests</a>
-          <a className="sidebar-link" href="/business/catalog" target="_blank" rel="noopener noreferrer"><StudioIcon name="gem" />My shop catalog ↗</a>
+          <a className="sidebar-link" href="/business/catalog#catalog-board" target="_blank" rel="noopener noreferrer"><StudioIcon name="gem" />Drag & drop catalog ↗</a>
           {account?.shop && <a className="sidebar-link" href={shopPreviewUrl()} target="_blank" rel="noopener noreferrer"><StudioIcon name="image" />Preview my shop ↗</a>}
           <a className="sidebar-link" href="/"><StudioIcon name="gem" />Back to home</a>
           <div className="workspace-summary">
@@ -416,9 +349,30 @@ function StudioPage() {
         </aside>
         <div className="dashboard-content">
       <section className="workspace-intro" id="studio" aria-labelledby="studio-heading"><div><p className="dashboard-greeting">{(profile?.name || '').trim() ? `Hi, ${(profile?.name || '').trim().split(/\s+/)[0]}.` : 'Hi there.'}</p><h1 id="studio-heading">Create your catalog image</h1></div><p>You bring the jewelry.<br />We help set the scene.</p></section>
-      <section className="studio-shop-bridge" aria-label="Your image and shop catalog"><div><strong>Create it. Add it. See it in your shop.</strong><p>When your image is ready, choose its category with Add to my shop app. Preview your catalog anytime in a new tab.</p></div><div className="suite-actions"><a className="secondary-button" href="/business/catalog" target="_blank" rel="noopener noreferrer">My shop catalog ↗</a>{account?.shop && <a className="hero-link" href={shopPreviewUrl()} target="_blank" rel="noopener noreferrer">Preview my shop ↗</a>}</div></section>
-      <ol className="flow-steps" aria-label="Your progress"><li className={source ? 'complete' : 'current'} aria-current={!source ? 'step' : undefined}><span>{source ? <StudioIcon name="check" /> : '01'}</span>Upload your photo</li><li className={source && !reviewing ? 'current' : ''} aria-current={source && !reviewing ? 'step' : undefined}><span>02</span>Set the direction</li><li className={reviewing ? 'current' : ''} aria-current={reviewing ? 'step' : undefined}><span>03</span>Review & create</li></ol>
+      <section className="studio-shop-bridge" aria-label="Your image and shop catalog"><div><strong>Create it. Add it. See it in your shop.</strong><p>When your image is ready, choose its category with Add to my shop app. Drag finished images into your catalog and arrange products in a new tab.</p></div><div className="suite-actions"><a className="secondary-button" href="/business/catalog#catalog-board" target="_blank" rel="noopener noreferrer">Drag & drop catalog ↗</a>{account?.shop && <a className="hero-link" href={shopPreviewUrl()} target="_blank" rel="noopener noreferrer">Preview my shop ↗</a>}</div></section>
+      {uploadMode === 'single' && <ol className="flow-steps" aria-label="Your progress"><li className={source ? 'complete' : 'current'} aria-current={!source ? 'step' : undefined}><span>{source ? <StudioIcon name="check" /> : '01'}</span>Upload your photo</li><li className={source && !reviewing ? 'current' : ''} aria-current={source && !reviewing ? 'step' : undefined}><span>02</span>Set the direction</li><li className={reviewing ? 'current' : ''} aria-current={reviewing ? 'step' : undefined}><span>03</span>Review & create</li></ol>}
+        <div className="generation-mode-tabs" role="group" aria-label="Upload workflow">
+          <button type="button" className={uploadMode === 'bulk' ? 'selected' : ''} aria-pressed={uploadMode === 'bulk'} disabled={submitting || bulkBusy} onClick={() => setUploadMode('bulk')}>Bulk & multiple styles</button>
+          <button type="button" className={uploadMode === 'single' ? 'selected' : ''} aria-pressed={uploadMode === 'single'} disabled={submitting || bulkBusy} onClick={() => setUploadMode('single')}>Single image</button>
+        </div>
       <section className="workspace" aria-label="Catalog generator">
+        {uploadMode === 'bulk' ? <BulkGenerationForm
+          initialBatchId={history.find(job => job.batchId)?.batchId}
+          onBusyChange={setBulkBusy}
+          onAccepted={jobs => {
+            setHistory(items => [...jobs, ...items.filter(item => !jobs.some(job => job.id === item.id))].slice(0, 12))
+            setSelectedId(jobs[0]?.id || '')
+            setConfirmDelete(false)
+            void refreshWallet()
+          }}
+          onUpdate={jobs => setHistory(items => items.map(item => jobs.find(job => job.id === item.id) || item))}
+          onSelect={job => {
+            setHistory(items => [job, ...items.filter(item => item.id !== job.id)].slice(0, 12))
+            setSelectedId(job.id); setConfirmDelete(false); setMediaError(''); setRecheck(value => value + 1)
+            resultRef.current?.focus()
+            resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+          }}
+        /> : <>
         <form className="panel upload-panel" onSubmit={reviewRequest}>
           <div className="panel-heading"><div><span className="step">01</span><h2>Photo & direction</h2></div><span className="subtle-label">THE BRIEF</span></div>
           <fieldset className="form-fields" disabled={submitting}>
@@ -476,6 +430,7 @@ function StudioPage() {
           </div> : <button type="submit" className="primary-button" disabled={!source || submitting}>Review image request <span aria-hidden="true">â†’</span></button>}
           <p className="prototype-note">One photo, one catalog image. Check jewelry details before publishing your result.</p>
         </form>
+        </>}
         <div className="panel result-panel" ref={resultRef} tabIndex={-1}>
           <div className="panel-heading"><div><span className="step">02</span><h2>The preview</h2></div></div>
           <div className="job-progress" role="status" aria-live="polite">
@@ -519,7 +474,7 @@ function StudioPage() {
         <div className="panel-heading"><div><span className="step">03</span><h2 id="history-heading">Recent requests</h2></div><span className="subtle-label">Your account</span></div>
         <p className="field-help">Your latest 12 requests are saved in your account. Select one to check its status or view its image.</p>
         {history.length === 0 && <p className="history-empty">Your requests will appear here after you make your first image request.</p>}
-        <div className="history-list">{history.map(job => <button type="button" className={`history-item ${selectedId === job.id ? 'selected' : ''}`} key={job.id} aria-pressed={selectedId === job.id} disabled={submitting} aria-haspopup="dialog" onClick={() => { setMediaError(''); setPreviewId(job.id); setRecheck(value => value + 1) }}><span><strong>{job.filename}</strong><small>{job.preferences.model_type} Â· {job.preferences.background} Â· {new Date(job.createdAt).toLocaleDateString()}</small></span><span className="history-status">{STATUS_LABELS[job.status]}</span></button>)}</div>
+        <div className="history-list">{history.map(job => <button type="button" className={`history-item ${selectedId === job.id ? 'selected' : ''}`} key={job.id} aria-pressed={selectedId === job.id} disabled={submitting || bulkBusy} aria-haspopup="dialog" onClick={() => { setMediaError(''); setPreviewId(job.id); setRecheck(value => value + 1) }}><span><strong>{job.filename}</strong><small>{job.preferences.model_type} Â· {job.preferences.background} Â· {new Date(job.createdAt).toLocaleDateString()}</small></span><span className="history-status">{STATUS_LABELS[job.status]}</span></button>)}</div>
       </section>
       <dialog ref={historyDialog} className="history-preview-dialog" aria-labelledby="history-preview-title" onClose={() => setPreviewId('')} onClick={event => { if (event.target === event.currentTarget) historyDialog.current?.close() }}>
         {previewJob && <>
@@ -655,7 +610,7 @@ function PrivacyPage() {
 }
 
 export default function App() {
-  const { user, loading, verified, account, accountError, refreshAccount } = useAuth()
+  const { user, loading, verified, account } = useAuth()
   const signIn = window.location.pathname.replace(/\/+$/, '') === '/signin'
   const studio = window.location.pathname.replace(/\/+$/, '') === '/studio'
   const walletPage = window.location.pathname.replace(/\/+$/, '') === '/wallet'
@@ -670,7 +625,7 @@ export default function App() {
   if (plansPage) return <PlansPage />
   if (signIn || ((studio || walletPage || business) && (loading || !user || !verified))) return <AuthPage />
   if (business) return <BusinessView />
-  if ((studio || walletPage) && !account) return <main className="app-shell"><SiteHeader /><p role="status">{accountError || 'Loading your shop access...'}</p>{accountError && <button className="secondary-button" onClick={() => void refreshAccount()}>Try again</button>}</main>
+  if ((studio || walletPage) && !account) return <main className="app-shell"><SiteHeader /><AccountAccessNotice /></main>
   if ((studio || walletPage) && !account?.studio_access) return <BusinessView />
   if (walletPage) return <WalletPage key={user!.uid} />
   return studio ? <StudioPage key={user!.uid} /> : <LandingPage />

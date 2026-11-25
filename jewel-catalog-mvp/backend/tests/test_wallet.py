@@ -90,3 +90,46 @@ class WalletTests(unittest.TestCase):
         self.repository.claim_job('wallet-2')
         self.assertEqual(self.repository.get_job('wallet-2')['status'], 'failed')
         self.assertEqual(self.repository.get_wallet('alice')['balance'], 10)
+
+    def batch_jobs(self, name, count):
+        return [{'job_id': f'{name}-{i}', 'status': 'received', 'owner_id': 'alice', 'image_path': 'fixture.png',
+                 'generation_mode': 'real', 'source_ready': False, 'request_key': f'{name}-output-{i}',
+                 'created_at': f'2026-11-25T00:00:{i:02}Z'} for i in range(count)]
+
+    def test_bulk_credit_reservation_is_atomic_and_idempotent(self):
+        jobs = self.batch_jobs('credit-batch', 3)
+        saved, created = self.repository.reserve_batch(jobs, 'credit-batch-0001', 'fingerprint', self.limits)
+        self.assertTrue(created)
+        self.assertEqual(self.repository.get_wallet('alice')['balance'], 7)
+        _, created = self.repository.reserve_batch(jobs, 'credit-batch-0001', 'fingerprint', self.limits)
+        self.assertFalse(created)
+        self.assertEqual(self.repository.get_wallet('alice')['balance'], 7)
+        self.repository.activate_batch('credit-batch-0001', 'alice')
+        claim = self.repository.claim_job(saved[0]['job_id'])
+        self.repository.finish_job(claim['job_id'], claim['lease_token'], 'failed')
+        self.repository.finish_job(claim['job_id'], claim['lease_token'], 'failed')
+        self.assertEqual(self.repository.get_wallet('alice')['balance'], 8)
+        claim = self.repository.claim_job(saved[1]['job_id'])
+        self.repository.finish_job(claim['job_id'], claim['lease_token'], 'completed')
+        self.assertEqual(self.repository.get_wallet('alice')['balance'], 8)
+
+    def test_bulk_insufficient_balance_rolls_back_every_job_and_ledger_entry(self):
+        jobs = self.batch_jobs('too-many', 11)
+        before = self.repository.get_wallet('alice')
+        with self.assertRaises(SubmissionError) as rejected:
+            self.repository.reserve_batch(jobs, 'too-many-outputs01', 'fingerprint', self.limits)
+        self.assertEqual(rejected.exception.code, 'INSUFFICIENT_CREDITS')
+        self.assertEqual(self.repository.get_wallet('alice'), before)
+        self.assertEqual(self.repository.get_batch_jobs('too-many-outputs01', 'alice'), [])
+
+    def test_cancelling_incomplete_bulk_upload_refunds_once_and_rejects_activated(self):
+        jobs = self.batch_jobs('cancel-upload', 3)
+        self.repository.reserve_batch(jobs, 'cancel-upload-0001', 'fingerprint', self.limits)
+        self.assertFalse(self.repository.cancel_batch_upload('cancel-upload-0001', 'bob'))
+        self.assertTrue(self.repository.cancel_batch_upload('cancel-upload-0001', 'alice'))
+        self.assertTrue(self.repository.cancel_batch_upload('cancel-upload-0001', 'alice'))
+        self.assertEqual(self.repository.get_wallet('alice')['balance'], 10)
+        self.repository.reserve_batch(self.batch_jobs('already-ready', 2), 'already-ready-001', 'fingerprint2', self.limits)
+        self.repository.activate_batch('already-ready-001', 'alice')
+        self.assertFalse(self.repository.cancel_batch_upload('already-ready-001', 'alice'))
+        self.assertEqual(self.repository.get_wallet('alice')['balance'], 8)

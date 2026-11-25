@@ -13,7 +13,7 @@ export async function suiteRequest<T>(path: string, body?: unknown, method = bod
   return response.status === 204 ? undefined as T : response.json()
 }
 export async function publicCatalog<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(API_URL + '/suite/public/' + path, { signal, cache: 'no-store', credentials: 'omit' })
+  const response = await fetch(API_URL + '/suite/public/' + path, { signal, cache: 'default', credentials: 'omit' })
   if (!response.ok) throw new Error(response.status === 404 ? 'This shop or collection is not available.' : 'The shop could not be loaded. Please try again.')
   return response.json()
 }

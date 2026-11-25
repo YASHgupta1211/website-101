@@ -97,6 +97,23 @@ class SupabaseRepository:
         result = self.api.request('POST', '/rest/v1/rpc/catalog_reserve', json={'p_job': job, **limits.rpc_values()}).json()
         return result['job'], result['created']
 
+    def reserve_batch(self, jobs, batch_id, fingerprint, limits):
+        if any(job.get('generation_mode') == 'real' for job in jobs):
+            self.get_wallet(jobs[0]['owner_id'])
+        result = self.api.request('POST', '/rest/v1/rpc/catalog_reserve_batch', json={
+            'p_jobs': jobs, 'p_batch_id': batch_id, 'p_hash': fingerprint, **limits.rpc_values()}).json()
+        return result['jobs'], result['created']
+
+    def get_batch_jobs(self, batch_id, owner):
+        return self.api.rows('jobs', {'select': '*', 'batch_id': f'eq.{batch_id}', 'owner_id': f'eq.{owner}',
+            'deleted_at': 'eq.0', 'order': 'created_at.asc,job_id.asc', 'limit': '40'})
+
+    def activate_batch(self, batch_id, owner):
+        self.api.request('POST', '/rest/v1/rpc/catalog_activate_batch', json={'p_batch_id': batch_id, 'p_owner': owner})
+
+    def cancel_batch_upload(self, batch_id, owner):
+        return self.api.request('POST', '/rest/v1/rpc/catalog_cancel_batch_upload', json={'p_batch_id': batch_id, 'p_owner': owner}).json()['cancelled']
+
     def get_wallet(self, owner_id):
         return self.api.request('POST', '/rest/v1/rpc/catalog_wallet', json={'p_owner': owner_id}).json()
 
@@ -227,7 +244,13 @@ class LocalFiles:
     def save_source(self, owner_id, job_id, data):
         self.uploads.mkdir(parents=True, exist_ok=True)
         location = self.uploads / f'{job_id}.png'
-        location.write_bytes(data)
+        from uuid import uuid4
+        temporary = self.uploads / f'.{job_id}-{uuid4().hex}.tmp'
+        try:
+            temporary.write_bytes(data)
+            temporary.replace(location)
+        finally:
+            temporary.unlink(missing_ok=True)
         return str(location)
 
     def read(self, location):

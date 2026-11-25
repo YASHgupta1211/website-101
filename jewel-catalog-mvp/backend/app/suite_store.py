@@ -6,6 +6,7 @@ import time
 from contextlib import closing
 
 from app.supabase_backend import SupabaseAPI
+from app.database_indexes import initialize_suite_indexes
 
 TABLES = ('shops', 'products', 'collections', 'shop_customers', 'favourites', 'callbacks', 'owner_leads', 'legacy_owners')
 
@@ -20,6 +21,7 @@ def initialize_suite(path):
                 data TEXT NOT NULL DEFAULT '{{}}', created_at INTEGER NOT NULL)''')
             conn.execute(f'CREATE INDEX IF NOT EXISTS {table}_tenant ON {table}(shop_id,owner_id)')
         conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS shops_owner ON shops(owner_id)')
+        initialize_suite_indexes(conn)
         conn.execute('CREATE TABLE IF NOT EXISTS welcome_claims(phone TEXT PRIMARY KEY, owner_id TEXT NOT NULL)')
         if first:
             conn.execute("INSERT OR IGNORE INTO legacy_owners SELECT owner_id, '', owner_id, '{}', ? FROM wallets WHERE owner_id IN (SELECT owner_id FROM wallet_entries WHERE kind='welcome')", (int(time.time()),))

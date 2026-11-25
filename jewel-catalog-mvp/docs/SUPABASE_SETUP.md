@@ -12,7 +12,9 @@ frontend continues to call the existing authenticated API endpoints.
    and the private `jewel-studio-private` bucket. Then run
    `backend/supabase/migrations/002_launch_controls.sql` for quotas, job leases,
    and deletion metadata. Apply `003_fix_job_clock.sql` as well to repair installations that ran the original
-   SQL 002. All migrations can be rerun.
+   SQL 002. Apply `004_wallet.sql` and `005_business_suite.sql` for wallet/shop
+   features, then `006_query_indexes.sql` for queue, history and scoped query
+   indexes. All migrations can be rerun. See [database indexes](DATABASE_INDEXES.md).
 3. Obtain the project HTTPS URL and a secret API key from the project settings.
    A legacy `service_role` key is also supported. Add them to `backend/.env`,
    preserving Firebase, OpenAI, and WhatsApp settings.
@@ -87,3 +89,5 @@ credentials, bucket rules, and live provider behavior require a live check.
 SQL 002 persists job claims and recovers expired mock leases. Interrupted real
 provider attempts fail for operator review to avoid duplicate billing. Plan
 storage/bandwidth quotas, retention, and database backups for your launch.
+
+Bulk uploads require `007_bulk_generation.sql` after 001-006. See [bulk generation](BULK_GENERATION.md).

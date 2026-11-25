@@ -32,7 +32,13 @@ for owner onboarding, sharing catalogs, customer leads and deployment requiremen
 - Google, passwordless email-link, and phone-code signup/sign-in through Firebase.
 - The latest 12 account-owned requests, with status recovery across devices.
 - A responsive ivory, olive, and gold studio interface with custom icons and editorial artwork.
+- Public About Us, three practical product guides and a prepared product-video section, with prerendered HTML and page-specific search metadata.
 - WhatsApp webhook verification, signature validation, and a guided mock conversation.
+
+About and articles are available at `/about/` and `/learn/`. Set the real public
+`VITE_SITE_URL` before building for deployment to generate canonical URLs and a
+sitemap. See [About and SEO](jewel-catalog-mvp/docs/ABOUT_AND_SEO.md) for content
+editing, adding real videos and verification details.
 
 Profiles belong to authenticated accounts. New studio owners require linked Google, a verified phone and shop onboarding; legacy owner access and balances are preserved. Customer accounts cannot generate images or claim owner credits. Job status, originals, and results require authenticated owner access. Existing anonymous jobs are preserved but are not automatically assigned to a new account.
 
@@ -57,6 +63,16 @@ tab, preserving the current upload. After saving a completed result, the preview
 opens its category and highlights the saved image. Owners can preview drafts and
 unpublished shops; customer access still requires publication. See the
 [generation-to-shop workflow](jewel-catalog-mvp/docs/GENERATION_TO_SHOP.md).
+
+In Catalog, drag a completed generated image into the add area, confirm its name
+and category, then save. Drag product cards to rearrange the shop's display order,
+or use the phone/keyboard move buttons. Removing a catalog product keeps its
+original generation and credit history. See the
+[catalog editing guide](jewel-catalog-mvp/docs/CATALOG_EDITING.md).
+
+Unexpected application crashes open a standalone recovery page with safe retry
+and Home/shop links. Recoverable API errors keep their existing controls. See
+[exception recovery](jewel-catalog-mvp/docs/ERROR_RECOVERY.md).
 
 ## Requirements
 
@@ -247,3 +263,31 @@ Keep secrets on the backend and out of `VITE_` variables, logs, and commits. Do 
 See [application notes](jewel-catalog-mvp/README.md), [artwork provenance](jewel-catalog-mvp/public/images/README.md), and [repository guidelines](AGENTS.md) for more detail.
 
 See [authentication setup and deployment checklist](jewel-catalog-mvp/docs/AUTH_AND_DEPLOYMENT.md) for Firebase project creation, Google/email/phone providers, SMS billing, local emulation, and the remaining public-launch requirements.
+
+## Optional background workers and public caching
+
+Image generation and retention can run in separate Redis/Celery processes with
+durable database recovery. The free development launcher stays inline/mock.
+Public shop catalogs, images and gold rates may be cached for up to 30 seconds;
+accounts, credits, leads and generation files remain private/no-store. Cache
+misses read the main data source on the server.
+
+See [Redis/Celery setup](jewel-catalog-mvp/docs/ASYNC_JOBS.md) and [browser/CDN caching](jewel-catalog-mvp/docs/CACHING.md).
+The optional root `docker compose up --build` stack requires Docker with Linux
+containers. No hosted Redis, worker or CDN was provisioned by these changes.
+
+Database indexes cover queue polling, history, reservation limits and scoped shop
+queries. SQLite initializes them on startup. Supabase migration 006 is prepared
+and locally verified but has not been applied to the cloud project. See
+[database indexes](jewel-catalog-mvp/docs/DATABASE_INDEXES.md).
+
+## Bulk photos and multiple styles
+
+Generate image now accepts up to 10 photos. Answer guided questions for each photo
+and choose product, close-up, female-model and/or male-model outputs independently.
+Review the whole batch before submission; each live output uses one credit and
+mock outputs are free. The durable queue continues after closing the tab.
+Completed outputs keep comparison, download and Add to my shop app.
+
+SQLite upgrades on startup. Supabase requires SQL 007 after 001-006; the live
+cloud migration remains unapplied. See [bulk-generation setup](jewel-catalog-mvp/docs/BULK_GENERATION.md).

@@ -48,11 +48,13 @@ feed; final jewellery pricing remains with the shop.
 
 ## Freshness, QR access and verification
 
-Catalog responses remain `private, no-store`. The customer page reloads its data
-on focus/return to a visible tab and once per minute while visible. A failed
-refresh clears the catalog and offers retry. The shell service worker does not
-cache rates or catalog content. Already loaded pages can take until their next
-refresh to reflect an edit; new API/image requests always check publication.
+Public catalog JSON, rates and images may now use browser/CDN/origin caching for
+up to 30 seconds, including after edits or unpublishing, as explicitly authorized
+by the owner. Origin caches invalidate on owner changes; private previews remain
+no-store. The customer page refreshes on becoming visible and every minute while
+visible. Failed network refreshes remove catalog content. The service worker
+still caches shell assets only; browser HTTP caching is separate. See
+[Caching](CACHING.md) for expiry budgets, database fallback and deployment rules.
 
 QR codes use the existing canonical published shop URL. Copy/download stay
 disabled for localhost, demo Auth, insecure origins or unpublished shops. For

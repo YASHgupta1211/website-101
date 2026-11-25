@@ -1,52 +1,90 @@
-# Browser and server caching
+# Browser, edge and origin caching
 
-Only explicitly public content is cached. No Redis or additional paid service is
-required. These changes configure the application; they do not deploy it.
+Public data uses this request path:
 
-| Content | Browser policy | Server policy |
+```text
+Browser HTTP cache -> CDN/edge cache -> API -> Redis/local public cache
+                                               -> main database/private object storage on a miss
+```
+
+A miss is a server-side read, not a browser redirect. Database authorization and
+publication filtering remain at the origin. Private requests skip all shared
+caches. Redis is optional for caching and never becomes the authoritative database.
+
+The user explicitly permits **up to 30 seconds of stale public shop content**,
+including after edits/unpublishing. Owner previews remain private and current.
+No localStorage copy of identity, balances, profiles, leads or job history is added.
+
+| Content | Browser / edge | Origin |
 | --- | --- | --- |
-| Public `GET /plans` | Fresh for 60 seconds; stale responses must revalidate. ETags allow an unchanged response to return 304 without a body. | Serialized JSON cached for 60 seconds, one entry, up to 64 KB. |
-| Shop icons | `private, no-store` so every request checks access again. | Rendered PNGs cached for five minutes, up to 128 entries and 8 MB per process. |
-| Profile, wallet, job history, originals/results, contacts, catalog APIs/images/manifests | `private, no-store`. | No response cache. |
-| Generation settings and other API responses | `no-store` unless explicitly opted in. | No response cache. |
-| Fingerprinted `/assets/**` JS/CSS | One year, public, immutable. | Firebase Hosting static-file delivery. |
-| Unhashed `/images/**` marketing images | May be stored, but must revalidate before reuse. | Firebase Hosting static-file delivery. |
-| HTML, service-worker script, other static paths | `no-cache`: revalidate before reuse. | Firebase Hosting static-file delivery. |
+| Published catalog JSON, explicitly public details/gold rates and published catalog images | Public, at most 30 seconds, must-revalidate, ETag/304. No stale-on-error. | Optional Redis plus bounded 30-second process cache; misses read the configured DB and private catalog objects. |
+| Public GET `/plans` | 60 seconds in browser and shared caches, ETag/304. | Optional Redis and bounded 60-second local cache; misses read versioned `app/wallet.py` configuration. Plans are not database rows. |
+| Shop icons | Private/no-store; publication checked on each request. | Optional Redis and five-minute render cache keyed by branding. |
+| Profiles, wallet, jobs/batches, originals/results, contacts, owner preview, customer actions, manifests | Private/no-store. | No response cache. |
+| Generation settings and errors | No-store. | No response cache. |
+| Fingerprinted `/assets/**` | One year, public/immutable. | Firebase Hosting CDN after deployment. |
+| Unhashed marketing images, general HTML and shop service worker | Store with revalidation. | Firebase Hosting after deployment. |
+| About and guide/watch HTML | Browser revalidates, shared cache up to five minutes. | Prerendered HTML on Firebase Hosting after deployment. |
 
-The static-file policies are in `firebase.json`. They apply on Firebase Hosting
-after deployment, including SPA navigation paths. Vite development and preview
-servers have their own header policies. The existing shop service worker still
-caches shell assets only; APIs, contacts, and catalog content remain network-only.
+Public response serialization excludes owner claims, originals, leads and draft
+products. Successful owner mutations invalidate origin catalog entries; a shared
+Redis revision invalidates other API instances. Already cached browser/CDN copies
+expire within the agreed window. Direct DB edits also become visible after expiry.
+No SQL migration is needed. Cache keys separate shop, collection, product and
+origin dataset. Expiry budget is reduced on origin hits rather than restarted.
+Failed origin reads and oversized values are not retained; Redis failures use the
+bounded local cache or main data source. After expiry, DB failures return an
+uncached error instead of serving an indefinitely old catalog. Supabase failure
+never switches to a local database.
 
-## Correctness and privacy
+The shop service worker still caches shell assets only. It does not cache catalog
+API responses; the normal browser HTTP cache now handles the bounded public
+responses. The customer page continues refreshing when visible and each minute;
+HTTP cache hits within 30 seconds are allowed. The private `apiFetch` continues
+using `no-store` and refreshed authentication tokens.
 
-`backend/app/public_cache.py` provides bounded caches with monotonic expiry,
-least-recently-used eviction, and locking to avoid duplicate concurrent renders.
-Oversized entries and failed renders are not stored. Each backend process owns
-its cache; restarting clears it. Multiple workers do not share cache memory.
+## Edge / CDN setup
 
-Shop publication is loaded from storage on every icon request before consulting
-the render cache. The key includes shop ID, name, colour, and icon size. A branding
-change selects a new render, and unpublishing blocks access immediately even if
-an older render remains in server memory until expiry or eviction.
+`firebase.json` defines static website policies. They apply after Hosting deployment,
+not to Vite development. `deploy/nginx.conf` is a local edge proxy used by the
+optional [Docker queue stack](ASYNC_JOBS.md). Only GET/HEAD `/plans`,
+`/suite/public/{slug}` and `/suite/public/{slug}/images/{pid}` can use its cache.
+It honors origin TTLs/Vary, separates Origin/query keys, bypasses authenticated or
+cookie-bearing requests, preserves origin Date for cache age, locks simultaneous
+misses and revalidates ETags. Other paths pass through uncached. No stale response
+fallback is enabled. `X-Cache-Status` reports MISS/HIT/REVALIDATED/BYPASS locally.
 
-Plans are public configuration from `app/wallet.py`; changing them requires a
-backend release. A browser can retain the previous response for its remaining
-60-second freshness period. Wallet balances, checkout authorization, identity,
-generation status, and access decisions never come from this cache. Checkout
-remains disabled.
+For a hosted CDN, configure this same exact allowlist, preserve query strings and
+CORS Origin variations, bypass Authorization/cookies, honor Cache-Control/ETag/Age,
+and disable stale-on-error and cache-everything overrides. Never cache the entire
+`/suite/` tree. An API hosted directly on Render does not gain a CDN from these
+headers alone: provision a CDN/proxy and set `VITE_API_URL` to that API edge origin.
+No cloud CDN service was provisioned or deployed here.
+
+## Shared Redis cache
+
+Set backend-only `REDIS_CACHE_URL` to an optional separate Redis instance. Use an
+eviction-enabled cache with a memory cap and TTLs. Never share the instance with
+the non-evicting Celery broker. Keys are hashed and namespaced; cached bytes are
+public only. No token, wallet, contact or owner original belongs in Redis caches.
+Secrets remain runtime environment settings, not `VITE_` variables.
 
 ## Verification
 
-From `jewel-catalog-mvp/backend/`:
+Run the backend suite and frontend build:
 
 ```sh
 uv run python -B -m unittest discover -s tests -v
+npm run build
+npm run check:content
 ```
 
-The suite checks cache hits/expiry, byte/count bounds, concurrent misses, errors,
-ETag matching and 304 responses, private response headers, and icon branding and
-unpublishing after a cache hit. Hosting configuration is checked separately from
-live delivery. After deployment, inspect response headers in browser DevTools to
-verify Firebase's static-file policies; a local build does not verify deployed
-headers. Use DevTools' normal cache setting when checking browser reuse.
+Tests cover local/shared hits, expiry and remaining freshness, failed Redis reads,
+malformed/oversized values, ETag/304, database fallback, publication filtering,
+mutation invalidation, private headers and static Hosting rules. Real Redis/Nginx
+and hosted CDN behavior still require deployment checks; local tests do not prove
+that an external cache obeys TTLs. Use browser DevTools with caching enabled to
+inspect actual Age/Cache-Control headers and test unpublishing past 30 seconds.
+
+See [MDN HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)
+and [Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control).

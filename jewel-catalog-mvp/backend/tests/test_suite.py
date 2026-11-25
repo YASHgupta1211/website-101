@@ -287,7 +287,7 @@ class BusinessSuiteTests(unittest.IsolatedAsyncioTestCase):
         self.main.app.dependency_overrides.clear()
         public = await self.client.get('/suite/public/' + shop['slug'])
         self.assertEqual(public.status_code, 200)
-        self.assertEqual(public.headers['cache-control'], 'private, no-store')
+        self.assertIn('public, max-age=', public.headers['cache-control'])
         data = public.json()['shop']
         self.assertEqual(data['name'], 'Renamed Jewels')
         self.assertEqual(data['details']['description'], 'New description')
@@ -349,3 +349,94 @@ class BusinessSuiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({p['category'] for p in public.json()['products']}, {'Rings & bands', 'Necklaces'})
         self.assertNotIn('Secret category', public.text)
         self.assertNotIn('Private design', public.text)
+
+    async def test_catalog_reorder_persists_for_owner_and_public_but_not_collection_order(self):
+        shop = await self.onboard()
+        first, second, third = [await self.product(name) for name in ('first', 'second', 'third')]
+        collection = (await self.client.put('/suite/owner/collections/wedding', json={
+            'name': 'Wedding', 'product_ids': [first['id'], second['id']], 'published': True})).json()
+        ids = [third['id'], second['id'], first['id']]
+        response = await self.client.put('/suite/owner/catalog/order', json={'product_ids': ids})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers['cache-control'], 'private, no-store')
+        owner = (await self.client.get('/suite/owner/catalog')).json()
+        self.assertEqual([p['id'] for p in owner['products']], ids)
+        self.assertEqual([c['id'] for c in owner['collections']], [collection['id']])
+        public = (await self.client.get('/suite/public/' + shop['slug'])).json()
+        self.assertEqual([p['id'] for p in public['products']], ids)
+        self.assertEqual(len(public['collections']), 1)
+        chosen = (await self.client.get('/suite/public/' + shop['slug'] + '?collection=' + collection['id'])).json()
+        self.assertEqual([p['id'] for p in chosen['products']], [first['id'], second['id']])
+        added = await self.product('added-later')
+        self.assertEqual((await self.client.get('/suite/owner/catalog')).json()['products'][-1]['id'], added['id'])
+
+    async def test_catalog_reorder_rejects_foreign_duplicate_and_stale_sets(self):
+        await self.onboard()
+        item = await self.product()
+        path = '/suite/owner/catalog/order'
+        self.assertEqual((await self.client.put(path, json={'product_ids': [item['id'], item['id']]})).status_code, 422)
+        self.assertEqual((await self.client.put(path, json={'product_ids': []})).status_code, 409)
+        self.user = self.owner('bob', '+919999999992')
+        await self.onboard('Bob Jewels')
+        own = await self.product('bob-job')
+        self.assertEqual((await self.client.put(path, json={'product_ids': [item['id'], own['id']]})).status_code, 404)
+        self.assertEqual((await self.client.delete('/suite/owner/products/' + item['id'])).status_code, 404)
+        self.main.app.dependency_overrides.clear()
+        self.assertEqual((await self.client.put(path, json={'product_ids': []})).status_code, 401)
+
+    async def test_catalog_remove_hides_images_and_collection_entries_without_spending_credits(self):
+        shop = await self.onboard()
+        item = await self.product()
+        before = (await self.client.get('/wallet')).json()
+        collection = (await self.client.put('/suite/owner/collections/wedding', json={
+            'name': 'Wedding', 'product_ids': [item['id']], 'published': True})).json()
+        path = '/suite/owner/products/' + item['id']
+        self.assertEqual((await self.client.delete(path)).status_code, 204)
+        self.assertEqual((await self.client.delete(path)).status_code, 204)
+        owner = (await self.client.get('/suite/owner/catalog')).json()
+        self.assertEqual(owner['products'], [])
+        self.assertEqual(owner['collections'][0]['product_ids'], [])
+        self.assertEqual((await self.client.get(path + '/image')).status_code, 404)
+        public = '/suite/public/' + shop['slug']
+        self.assertEqual((await self.client.get(public)).json()['products'], [])
+        self.assertEqual((await self.client.get(public + '?collection=' + collection['id'])).json()['products'], [])
+        self.assertEqual((await self.client.get(public + '/images/' + item['id'])).status_code, 404)
+        self.assertEqual((await self.client.get('/jobs/' + item['job_id'] + '/result')).content, self.png)
+        self.assertEqual((await self.client.get('/wallet')).json(), before)
+        # An available completed generation can be deliberately added again.
+        restored = await self.product()
+        self.assertEqual(restored['id'], item['id'])
+        self.assertEqual(len((await self.client.get('/suite/owner/catalog')).json()['products']), 1)
+
+    async def test_public_catalog_cache_hits_revalidates_and_miss_reads_database(self):
+        from app.public_cache import catalog_cache
+        from app.routers import suite
+        shop = await self.onboard()
+        product = await self.product()
+        path = '/suite/public/' + shop['slug']
+        catalog_cache.clear()
+        with patch.object(suite, 'catalog_data', wraps=suite.catalog_data) as read:
+            first = await self.client.get(path)
+            second = await self.client.get(path)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.content, second.content)
+            read.assert_called_once()
+            cached = await self.client.get(path, headers={'If-None-Match': first.headers['etag']})
+            self.assertEqual(cached.status_code, 304)
+            self.assertEqual(cached.content, b'')
+        for variant in [path + '?collection=missing', '/suite/public/missing-shop']:
+            missing = await self.client.get(variant)
+            self.assertEqual(missing.status_code, 404)
+            self.assertEqual(missing.headers['cache-control'], 'private, no-store')
+        image_path = path + '/images/' + product['id']
+        image = await self.client.get(image_path)
+        self.assertEqual(image.status_code, 200)
+        self.assertEqual(image.content, self.png)
+        self.assertIn('s-maxage=', image.headers['cache-control'])
+        # An owner edit invalidates origin caches; browsers/CDNs may retain their
+        # previously fetched public content for the agreed maximum of 30 seconds.
+        await self.onboard(published=False)
+        self.assertEqual((await self.client.get(path)).status_code, 404)
+        self.assertEqual((await self.client.get(path + '/images/' + product['id'])).status_code, 404)
+        self.assertEqual((await self.client.get('/suite/owner/preview')).headers['cache-control'], 'private, no-store')
+        catalog_cache.clear()

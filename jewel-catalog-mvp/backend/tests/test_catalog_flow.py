@@ -494,5 +494,159 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(invalid.status_code, 422)
 
 
+    async def test_celery_broker_outage_returns_accepted_and_keeps_owner_scoped_job(self):
+        with patch.dict(os.environ, {'JOB_EXECUTOR': 'celery', 'CELERY_BROKER_URL': 'redis://127.0.0.1:6399/0'}):
+            from app.celery_app import celery_app
+            with patch.object(celery_app, 'send_task', side_effect=ConnectionError('broker offline')):
+                with self.assertLogs('app.job_dispatch', level='WARNING'):
+                    response = await self.submit()
+            self.assertEqual(response.status_code, 202, response.text)
+            job_id = response.json()['job_id']
+            self.assertTrue(self.worker.job_queue.empty())
+            job = self.main.get_repository(self.main.DB_PATH).get_job(job_id, self.user.uid)
+            self.assertTrue(job['source_ready'])
+            self.assertEqual(job['status'], 'received')
+            self.assertEqual((await self.client.get('/jobs/' + job_id)).status_code, 200)
+            await self.worker.process_job(job_id)
+            self.assertEqual((await self.client.get('/jobs/' + job_id)).json()['status'], 'mock_completed')
+
+
+    async def submit_batch(self, photos=None, key='batch-request-00000001', files=None):
+        photos = photos or [{'outputs': [{'model_type': 'Product only'}, {'model_type': 'Product only', 'shot_type': 'Close-up'},
+                                         {'model_type': 'Female', 'age_range': '35-40', 'skin_tone': 'Deep', 'outfit': 'Modern'}]},
+                            {'outputs': [{'model_type': 'Male', 'use_case': 'WhatsApp sharing'}]}]
+        return await self.client.post('/batches', headers={'Idempotency-Key': key},
+            data={'brief': json.dumps({'photos': photos})},
+            files=files or [('images', ('one.png', self.image, 'image/png')), ('images', ('two.png', self.image, 'image/png'))])
+
+    async def test_bulk_photos_have_independent_preferences_and_all_outputs_finish(self):
+        response = await self.submit_batch()
+        self.assertEqual(response.status_code, 202, response.text)
+        batch = response.json()
+        self.assertTrue(batch['upload_complete'])
+        self.assertEqual(len(batch['jobs']), 4)
+        self.assertEqual([job['filename'] for job in batch['jobs']], ['one.png', 'one.png', 'one.png', 'two.png'])
+        first, closeup, female, male = batch['jobs']
+        self.assertNotIn('age_range', first['preferences'])
+        self.assertEqual(closeup['preferences']['shot_type'], 'Close-up')
+        self.assertEqual(female['preferences']['skin_tone'], 'Deep')
+        self.assertEqual(male['preferences']['use_case'], 'WhatsApp sharing')
+        repository = self.main.get_repository(self.main.DB_PATH)
+        self.assertEqual(repository.get_job(first['job_id'])['image_path'], repository.get_job(closeup['job_id'])['image_path'])
+        for job in batch['jobs']:
+            await self.run_job(job['job_id'])
+        tracked = await self.client.get('/batches/' + batch['batch_id'])
+        self.assertEqual(tracked.headers['cache-control'], 'private, no-store')
+        self.assertTrue(all(job['status'] == 'mock_completed' for job in tracked.json()['jobs']))
+        # The original remains available through the existing owner-scoped path.
+        self.assertEqual((await self.client.get('/jobs/' + first['job_id'] + '/source')).status_code, 200)
+
+    async def test_bulk_idempotency_is_owned_and_changed_brief_is_rejected(self):
+        first = await self.submit_batch()
+        repeated = await self.submit_batch()
+        self.assertEqual([job['job_id'] for job in repeated.json()['jobs']], [job['job_id'] for job in first.json()['jobs']])
+        different = [{'outputs': [{'model_type': 'Female'}]}, {'outputs': [{'model_type': 'Male'}]}]
+        self.assertEqual((await self.submit_batch(different)).status_code, 409)
+        self.user = self.AuthUser(uid='seller-b', email_verified=True)
+        self.assertEqual((await self.client.get('/batches/' + first.json()['batch_id'])).status_code, 404)
+        second = await self.submit_batch()
+        self.assertEqual(second.status_code, 202, second.text)
+        self.assertNotEqual(second.json()['jobs'][0]['job_id'], first.json()['jobs'][0]['job_id'])
+
+    async def test_bulk_bad_file_or_brief_creates_no_jobs(self):
+        files = [('images', ('valid.png', self.image, 'image/png')), ('images', ('bad.png', b'bad bytes', 'image/png'))]
+        self.assertEqual((await self.submit_batch(files=files)).status_code, 400)
+        invalid = [{'outputs': [{'model_type': 'Female', 'shot_type': 'Close-up'}]}, {'outputs': [{'model_type': 'Male'}]}]
+        self.assertEqual((await self.submit_batch(invalid)).status_code, 422)
+        duplicate = [{'outputs': [{'model_type': 'Product only'}, {'model_type': 'Product only'}]}, {'outputs': [{'model_type': 'Male'}]}]
+        self.assertEqual((await self.submit_batch(duplicate)).status_code, 422)
+        self.assertEqual((await self.submit_batch([{'outputs': [{'model_type': 'Male'}]}])).status_code, 422)
+        self.assertEqual((await self.client.get('/jobs')).json(), [])
+
+    async def test_bulk_checks_full_daily_cost_and_counts_batch_as_one_active_request(self):
+        with patch.dict(os.environ, {'DAILY_USER_LIMIT': '3'}):
+            self.assertEqual((await self.submit_batch()).status_code, 429)
+        self.assertEqual((await self.client.get('/jobs')).json(), [])
+        with patch.dict(os.environ, {'ACTIVE_USER_LIMIT': '1', 'SUBMISSION_INTERVAL_SECONDS': '0'}):
+            first = await self.submit_batch()
+            self.assertEqual(first.status_code, 202, first.text)
+            self.assertEqual((await self.submit_batch(key='batch-request-00000002')).status_code, 429)
+            self.assertEqual((await self.submit()).status_code, 429)
+            with patch.dict(os.environ, {'ACTIVE_USER_LIMIT': '2'}):
+                self.assertEqual((await self.submit_batch(key='batch-request-00000002')).status_code, 202)
+
+    async def test_closeup_single_job_persists_specific_prompt_without_model_answers(self):
+        response = await self.submit({'preferences': json.dumps({'model_type': 'Product only', 'shot_type': 'Close-up', 'use_case': 'Product catalog'})})
+        self.assertEqual(response.status_code, 202, response.text)
+        preferences = self.worker.get_job_data(response.json()['job_id'])[1]
+        from app.services.prompt_builder import build_catalog_prompt
+        self.assertIn('SHOT TYPE: Product close-up', build_catalog_prompt(preferences))
+        self.assertNotIn('age_range', preferences)
+        await self.run_job(response.json()['job_id'])
+
+
+    async def test_bulk_interrupted_source_upload_retries_same_batch_and_can_cancel_unstarted(self):
+        from app.supabase_backend import DataStoreError, get_files
+        files = get_files(self.main.UPLOAD_DIR, self.worker.GENERATED_DIR)
+        save = files.save_source
+        calls = 0
+        def interrupted(*args):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise DataStoreError('Storage interrupted.')
+            return save(*args)
+        with patch('app.routers.batches.get_files', return_value=files), patch.object(files, 'save_source', side_effect=interrupted):
+            response = await self.submit_batch()
+        self.assertEqual(response.status_code, 503, response.text)
+        tracked = (await self.client.get('/batches/batch-request-00000001')).json()
+        self.assertFalse(tracked['upload_complete'])
+        ids = [job['job_id'] for job in tracked['jobs']]
+        self.assertTrue(self.worker.job_queue.empty())
+        retried = await self.submit_batch()
+        self.assertEqual(retried.status_code, 202, retried.text)
+        self.assertTrue(retried.json()['upload_complete'])
+        self.assertEqual([job['job_id'] for job in retried.json()['jobs']], ids)
+        # Successfully activated work must not be cancelled as an incomplete upload.
+        self.assertEqual((await self.client.delete('/batches/batch-request-00000001')).status_code, 409)
+        with patch('app.routers.batches.get_files', return_value=files), patch.object(files, 'save_source', side_effect=DataStoreError('offline')):
+            self.assertEqual((await self.submit_batch(key='batch-request-00000002')).status_code, 503)
+        cancelled = await self.client.delete('/batches/batch-request-00000002')
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        self.assertTrue(all(job['status'] == 'failed' for job in cancelled.json()['jobs']))
+        self.assertEqual((await self.client.delete('/batches/batch-request-00000002')).status_code, 200)
+
+
+    async def test_bulk_stale_free_quote_fails_before_creating_any_jobs(self):
+        response = await self.client.post('/batches', headers={'Idempotency-Key': 'mode-quote-00000001'},
+            data={'expected_mode': 'real', 'brief': json.dumps({'photos': [{'outputs': [{'model_type': 'Product only'}]}]})},
+            files={'images': ('photo.png', self.image, 'image/png')})
+        self.assertEqual(response.status_code, 412, response.text)
+        self.assertEqual((await self.client.get('/jobs')).json(), [])
+
+
+    async def test_bulk_normalization_keeps_health_requests_responsive(self):
+        import threading
+        from app.services import uploads
+        entered, release = threading.Event(), threading.Event()
+        normalize = uploads.normalize_image_bytes
+        def waiting(contents):
+            entered.set()
+            if not release.wait(3):
+                raise RuntimeError('Normalization blocked API responsiveness.')
+            return normalize(contents)
+        with patch.object(uploads, 'normalize_image_bytes', side_effect=waiting):
+            task = asyncio.create_task(self.submit_batch())
+            try:
+                async with asyncio.timeout(2):
+                    while not entered.is_set():
+                        await asyncio.sleep(.01)
+                    self.assertEqual((await self.client.get('/health')).status_code, 200)
+                    self.assertFalse(task.done())
+            finally:
+                release.set()
+            self.assertEqual((await task).status_code, 202)
+
+
 if __name__ == '__main__':
     unittest.main()

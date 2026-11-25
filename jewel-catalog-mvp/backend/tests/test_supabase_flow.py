@@ -11,6 +11,25 @@ import test_catalog_flow as local_tests
 
 
 class SupabaseFlowTests(local_tests.CatalogFlowTests):
+    async def test_catalog_order_and_removal_use_cloud_records(self):
+        from app.routers.suite import key
+        sid = key('shop', self.user.uid)
+        slug = 'cloud-jewels--' + sid
+        self.tables['shops'].append({'id': sid, 'shop_id': sid, 'owner_id': self.user.uid, 'created_at': 1,
+            'data': json.dumps({'name': 'Cloud Jewels', 'slug': slug, 'colour': '#516343', 'published': True})})
+        for pid in ('one', 'two'):
+            self.tables['products'].append({'id': pid, 'shop_id': sid, 'owner_id': self.user.uid, 'created_at': 1,
+                'data': json.dumps({'name': pid, 'category': 'Rings', 'price': None, 'published': True, 'job_id': pid, 'asset': pid})})
+        response = await self.client.put('/suite/owner/catalog/order', json={'product_ids': ['two', 'one']})
+        self.assertEqual(response.status_code, 200, response.text)
+        owner = (await self.client.get('/suite/owner/catalog')).json()
+        self.assertEqual([p['id'] for p in owner['products']], ['two', 'one'])
+        self.assertEqual(owner['collections'], [])
+        self.assertEqual((await self.client.delete('/suite/owner/products/two')).status_code, 204)
+        self.assertEqual([p['id'] for p in (await self.client.get('/suite/public/' + slug)).json()['products']], ['one'])
+        self.outage = True
+        self.assertEqual((await self.client.put('/suite/owner/catalog/order', json={'product_ids': ['one']})).status_code, 503)
+
     async def test_storefront_details_use_cloud_shop_data_and_fail_closed(self):
         import datetime
         from app.routers.suite import key
@@ -30,6 +49,10 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         self.assertNotIn('internal_note', public.text)
         self.assertNotIn('never public', public.text)
         self.outage = True
+        # A fresh public entry may be used for its remaining 30-second window.
+        self.assertEqual((await self.client.get('/suite/public/' + slug)).status_code, 200)
+        from app.public_cache import catalog_cache
+        catalog_cache.clear()
         self.assertEqual((await self.client.get('/suite/public/' + slug)).status_code, 503)
 
     async def asyncSetUp(self):
@@ -102,7 +125,7 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         matches = [row for row in rows if all(match(row, key, value) for key, value in params.items() if key not in ('select', 'order', 'limit', 'on_conflict', 'offset'))]
         if request.method == 'GET':
             if table == 'jobs':
-                matches.sort(key=lambda row: (row['created_at'], row['job_id']), reverse=True)
+                matches.sort(key=lambda row: (row['created_at'], row['job_id']), reverse=not params.get('order', '').startswith('created_at.asc'))
             return httpx.Response(200, json=matches[:int(params.get('limit', '10000'))])
         value = json.loads(request.content)
         if request.method == 'PATCH':
@@ -118,7 +141,7 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
                 existing.update(value)
                 return httpx.Response(201)
             return httpx.Response(409)
-        defaults = {'users': {'name': '', 'business': ''}, 'mock_sessions': {'image_path': None, 'question_index': 0, 'owner_id': None}, 'jobs': {'attempts': 0, 'lease_until': 0, 'available_at': 0, 'source_ready': True, 'generation_mode': 'mock', 'submitted_at': 0, 'deleted_at': 0, 'purged_at': 0}}[table]
+        defaults = {'users': {'name': '', 'business': ''}, 'mock_sessions': {'image_path': None, 'question_index': 0, 'owner_id': None}, 'jobs': {'attempts': 0, 'lease_until': 0, 'available_at': 0, 'source_ready': True, 'generation_mode': 'mock', 'submitted_at': 0, 'deleted_at': 0, 'purged_at': 0}}.get(table, {})
         rows.append({**defaults, **value})
         return httpx.Response(201)
 
@@ -153,6 +176,39 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
             saved = {'deleted_at': 0, 'purged_at': 0, 'attempts': 0, 'lease_until': 0, 'available_at': 0, 'source_ready': True, 'generation_mode': 'mock', **job, 'submitted_at': now}
             rows.append(saved)
             return httpx.Response(200, json={'job': saved, 'created': True})
+        if name == 'catalog_reserve_batch':
+            jobs, owner, batch = args['p_jobs'], args['p_jobs'][0]['owner_id'], args['p_batch_id']
+            existing = sorted([row for row in rows if row.get('batch_id') == batch and row['owner_id'] == owner], key=lambda row: row['created_at'])
+            if existing:
+                if len(existing) != len(jobs) or any(row['deleted_at'] or row['request_hash'] != args['p_hash'] for row in existing):
+                    return httpx.Response(409, json={'message': 'IDEMPOTENCY_MISMATCH'})
+                return httpx.Response(200, json={'jobs': existing, 'created': False})
+            today = now - now % 86400
+            if args['p_daily_user'] and sum(row['owner_id'] == owner and row['submitted_at'] >= today for row in rows) + len(jobs) > args['p_daily_user']:
+                return httpx.Response(429, json={'message': 'DAILY_LIMIT'})
+            if args['p_daily_global'] and sum(row['submitted_at'] >= today for row in rows) + len(jobs) > args['p_daily_global']:
+                return httpx.Response(429, json={'message': 'GLOBAL_LIMIT'})
+            try:
+                check_submission(rows, owner, now, PilotLimits(0, 0, args['p_interval'], args['p_active_user']))
+            except SubmissionError as error:
+                return httpx.Response(error.status_code, json={'message': error.code})
+            saved = [{'deleted_at': 0, 'purged_at': 0, 'attempts': 0, 'lease_until': 0, 'available_at': 0,
+                      **job, 'batch_id': batch, 'request_hash': args['p_hash'], 'submitted_at': now} for job in jobs]
+            rows.extend(saved)
+            return httpx.Response(200, json={'jobs': saved, 'created': True})
+        if name == 'catalog_activate_batch':
+            for row in rows:
+                if row.get('batch_id') == args['p_batch_id'] and row['owner_id'] == args['p_owner'] and row['status'] == 'received':
+                    row['source_ready'] = True
+            return httpx.Response(200, json=True)
+        if name == 'catalog_cancel_batch_upload':
+            owned = [row for row in rows if row.get('batch_id') == args['p_batch_id'] and row['owner_id'] == args['p_owner']]
+            if not owned or any(row['source_ready'] or row['status'] not in ('received','queued','failed') for row in owned):
+                return httpx.Response(200, json={'cancelled': False})
+            for row in owned:
+                if row['status'] in ('received','queued'):
+                    row.update(status='failed', error_code='UPLOAD_CANCELLED')
+            return httpx.Response(200, json={'cancelled': True})
         if name == 'catalog_claim':
             for row in rows:
                 if row['status'] == 'processing' and row.get('lease_until', 0) < now and row.get('generation_mode') == 'real':

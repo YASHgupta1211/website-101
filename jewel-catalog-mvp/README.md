@@ -31,8 +31,8 @@ sign-in: see [authentication setup and launch checklist](docs/AUTH_AND_DEPLOYMEN
 No real project or billing account is created by the code. Without configuration,
 the landing page works and protected resources remain unavailable.
 
-Durable queue recovery, payments, generation quotas, and production WhatsApp
-delivery remain future work. Generation is still in mock mode.
+Durable queue recovery and request controls are implemented. Payments and
+production WhatsApp delivery remain launch work. Generation is still in mock mode.
 
 ## Run locally
 
@@ -102,10 +102,17 @@ delivery are future work.
 
 ## Verification
 
+Public `/about/` and `/learn/` pages explain the product and include three original
+guides. The video section is prepared and marked coming soon until real videos
+are supplied. `npm run build` also prerenders these pages into complete HTML.
+Set `VITE_SITE_URL` to the public HTTPS origin for canonical URLs and a sitemap.
+See [About, articles and SEO](docs/ABOUT_AND_SEO.md).
+
 From `jewel-catalog-mvp/`:
 
 ```sh
 npm run build
+npm run check:content
 ```
 
 From `jewel-catalog-mvp/backend/`:
@@ -201,3 +208,48 @@ After **Add to my shop app**, **Preview image in my shop** shows its category an
 highlights the saved product. `/business/preview` also supports drafts and
 unpublished shops through authenticated owner APIs. Public shop access still
 requires publication. See [the workflow guide](docs/GENERATION_TO_SHOP.md).
+
+## Drag-and-drop catalog editing
+
+Catalog now has a finished-image tray, a drop area that fills the add form, and
+reorderable product cards. Order saves to the backend and is used in private
+preview and the public catalog. Move buttons provide phone and keyboard access.
+Removal requires confirmation and hides the product from the catalog/collections
+without deleting its generation or changing credits. See
+[catalog editing](docs/CATALOG_EDITING.md) for behavior and persistence details.
+
+## Exception recovery
+
+Unhandled UI/async/bootstrap errors open `/error`, independent of Firebase and
+the API, with safe retry and Home/shop return links. Existing validation, network
+and sign-in errors keep local recovery controls. Unexpected API exceptions return
+a private, uncached JSON 500 with a reference rather than exposing internal text.
+See [the recovery guide](docs/ERROR_RECOVERY.md).
+
+## Optional background workers and public caching
+
+Image generation and retention can run in separate Redis/Celery processes with
+durable database recovery. The free development launcher stays inline/mock.
+Public shop catalogs, images and gold rates may be cached for up to 30 seconds;
+accounts, credits, leads and generation files remain private/no-store. Cache
+misses read the main data source on the server.
+
+See [Redis/Celery setup](docs/ASYNC_JOBS.md) and [browser/CDN caching](docs/CACHING.md).
+The optional root `docker compose up --build` stack requires Docker with Linux
+containers. No hosted Redis, worker or CDN was provisioned by these changes.
+
+Database indexes cover queue polling, history, reservation limits and scoped shop
+queries. SQLite initializes them on startup. Supabase migration 006 is prepared
+and locally verified but has not been applied to the cloud project. See
+[database indexes](docs/DATABASE_INDEXES.md).
+
+## Bulk photos and multiple styles
+
+Generate image now accepts up to 10 photos. Answer guided questions for each photo
+and choose product, close-up, female-model and/or male-model outputs independently.
+Review the whole batch before submission; each live output uses one credit and
+mock outputs are free. The durable queue continues after closing the tab.
+Completed outputs keep comparison, download and Add to my shop app.
+
+SQLite upgrades on startup. Supabase requires SQL 007 after 001-006; the live
+cloud migration remains unapplied. See [bulk-generation setup](docs/BULK_GENERATION.md).

@@ -5,19 +5,22 @@ import os
 import json
 import asyncio
 import hashlib
+import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi.params import Form
 from app.worker import GENERATED_DIR, job_queue, worker_loop
 from app import worker
+from app.job_dispatch import job_executor, notify_saved_job
 
 from fastapi import Request, Header, Depends, FastAPI, File, HTTPException, UploadFile, Query
-from io import BytesIO
-from PIL import Image, UnidentifiedImageError
 from fastapi.responses import Response, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers.whatsapp import router as whatsapp_router
 from app.services.preferences import CatalogPreferences
+from app.services.uploads import MAX_FILE_SIZE, normalize_image
+from app.routers.batches import router as batches_router
 from pydantic import BaseModel, Field, ValidationError
 from app.auth import AuthUser, require_user, require_verified_user
 from app.persistence import get_repository
@@ -25,7 +28,7 @@ from app.supabase_backend import DataStoreError, get_files
 from app.job_policy import PilotLimits, SubmissionError, check_invitation, validate_deployment
 from app.maintenance import maintenance_loop
 from app.wallet import PLANS
-from app.public_cache import plans_cache, etag_matches
+from app.public_cache import plans_cache, etag_matches, public_cached_bytes, cache_age, invalidate_catalog_cache
 from app.routers.suite import router as suite_router, require_studio_owner
 
 
@@ -33,14 +36,15 @@ from app.routers.suite import router as suite_router, require_studio_owner
 async def lifespan(app: FastAPI):
     validate_deployment()
     await asyncio.to_thread(init_db)
-    worker_task = asyncio.create_task(worker_loop())
-    cleanup_task = asyncio.create_task(maintenance_loop())
+    tasks = []
+    if job_executor() == 'inline':
+        tasks = [asyncio.create_task(worker_loop()), asyncio.create_task(maintenance_loop())]
     try:
         yield
     finally:
-        worker_task.cancel()
-        cleanup_task.cancel()
-        await asyncio.gather(worker_task, cleanup_task, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 app = FastAPI(
@@ -50,12 +54,16 @@ app = FastAPI(
 
 app.include_router(whatsapp_router)
 app.include_router(suite_router)
+app.include_router(batches_router)
+
+ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv(
+    'ALLOWED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173'
+).split(',') if origin.strip()]
+logger = logging.getLogger(__name__)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in os.getenv(
-        "ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
-    ).split(",") if origin.strip()],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -64,8 +72,27 @@ app.add_middleware(
 
 @app.middleware("http")
 async def private_responses(request, call_next):
-    response = await call_next(request)
-    if request.url.path.startswith(("/jobs", "/me", "/wallet", "/suite", "/webhooks/whatsapp/mock")):
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        reference = uuid4().hex[:12]
+        # Do not log raw messages, provider payloads, tokens or customer input.
+        logger.error('Unhandled API exception %s [%s]', type(exc).__name__, reference)
+        headers = {'Cache-Control': 'private, no-store'}
+        origin = request.headers.get('origin')
+        if origin and (origin in ALLOWED_ORIGINS or '*' in ALLOWED_ORIGINS):
+            headers['Access-Control-Allow-Origin'] = '*' if '*' in ALLOWED_ORIGINS else origin
+            headers['Vary'] = 'Origin'
+        response = JSONResponse(status_code=500, content={
+            'detail': 'Something went wrong. Please check the current status before trying again.',
+            'error_reference': reference,
+        }, headers=headers)
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and request.url.path.startswith('/suite/owner/') and response.status_code < 300:
+        await asyncio.to_thread(invalidate_catalog_cache)
+    public_catalog = (request.method in ('GET', 'HEAD') and response.status_code in (200, 304)
+                      and re.fullmatch(r'/suite/public/[^/]+(?:/images/[^/]+)?', request.url.path)
+                      and response.headers.get('Cache-Control', '').startswith('public,'))
+    if not public_catalog and request.url.path.startswith(("/jobs", "/batches", "/me", "/wallet", "/suite", "/webhooks/whatsapp/mock")):
         response.headers["Cache-Control"] = "private, no-store"
     response.headers.setdefault("Cache-Control", "no-store")
     return response
@@ -75,7 +102,6 @@ UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
 
 DB_PATH = Path("jobs.db")
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
 CATALOG_BACKGROUNDS = {
     "ivory": "Soft ivory",
     "sand": "Warm sand",
@@ -117,11 +143,13 @@ def get_wallet(user: AuthUser = Depends(require_studio_owner)):
 
 @app.get('/plans')
 def get_plans(request: Request):
-    cached = plans_cache.get_or_create('plans-v1', lambda: json.dumps(
+    body = json.dumps(
         {'currency': 'INR', 'checkout_enabled': False, 'plans': PLANS},
         separators=(',', ':'), ensure_ascii=False,
-    ).encode('utf-8'))
-    headers = {'Cache-Control': 'public, max-age=60, must-revalidate', 'ETag': cached.etag}
+    ).encode('utf-8')
+    cached = public_cached_bytes(('plans-v2', hashlib.sha256(body).hexdigest()), lambda: body, plans_cache)
+    headers = {'Cache-Control': 'public, max-age=60, s-maxage=60, must-revalidate',
+               'ETag': cached.etag, 'Age': cache_age(cached, plans_cache.ttl)}
     if etag_matches(request.headers.get('if-none-match'), cached.etag):
         return Response(status_code=304, headers=headers)
     return Response(cached.body, media_type='application/json', headers=headers)
@@ -151,57 +179,7 @@ async def create_job(
             detail="Choose a supported option for each catalog preference.",
         )
 
-    # 1. Check the declared content type.
-    if not image.content_type or not image.content_type.startswith("image/"):
-        raise HTTPException(
-            status_code=400,
-            detail="Please upload an image.",
-        )
-
-    # 2. Read at most 10 MB + 1 byte to detect oversized uploads.
-    contents = await image.read(MAX_FILE_SIZE + 1)
-
-    if not contents:
-        raise HTTPException(status_code=400, detail="Image is empty.")
-
-    if len(contents) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail="Image exceeds 10 MB.",
-        )
-
-    # 3. Verify that the uploaded bytes contain a valid image.
-    try:
-        with Image.open(BytesIO(contents)) as img:
-            img.verify()
-
-        # Reopen after verify(), then normalize to PNG.
-        with Image.open(BytesIO(contents)) as img:
-            if img.width * img.height > 25_000_000:
-                raise HTTPException(
-                    status_code=413,
-                    detail="Image dimensions are too large.",
-                )
-
-            img.load()
-
-            # Preserve transparency where possible.
-            if img.mode in ("RGBA", "LA") or "transparency" in img.info:
-                normalized = img.convert("RGBA")
-            else:
-                normalized = img.convert("RGB")
-
-            buffer = BytesIO()
-            normalized.save(buffer, format="PNG")
-            png_bytes = buffer.getvalue()
-
-    except Image.DecompressionBombError:
-        raise HTTPException(status_code=413, detail="Image dimensions are too large.")
-    except (UnidentifiedImageError, OSError, ValueError):
-        raise HTTPException(
-            status_code=400,
-            detail="The uploaded file is not a valid supported image.",
-        )
+    png_bytes = await normalize_image(image)
 
     job_id = str(uuid4())
     generation_preferences = json.dumps(customer_preferences.for_generation(), sort_keys=True)
@@ -228,7 +206,7 @@ async def create_job(
         return repository.get_job(saved['job_id'], user.uid)
 
     saved = await asyncio.to_thread(persist_upload)
-    await job_queue.put(saved['job_id'])
+    await notify_saved_job(saved['job_id'], job_queue)
     return {"job_id": saved['job_id'], "status": saved['status']}
 
 
@@ -239,7 +217,7 @@ def list_jobs(
 ):
     rows = get_repository(DB_PATH).list_jobs(user.uid, limit)
     return [{
-        "job_id": row["job_id"], "status": row["status"],
+        "job_id": row["job_id"], "status": row["status"], "batch_id": row.get("batch_id"),
         "preferences": json.loads(row["preferences_json"]),
         "filename": row["filename"], "created_at": row["created_at"],
     } for row in rows]

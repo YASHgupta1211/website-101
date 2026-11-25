@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from io import BytesIO
 from app.worker import job_queue
+from app.job_dispatch import enqueue_saved_job
 from app import worker
 from app.job_policy import PilotLimits, check_invitation
 from app.persistence import get_repository
@@ -330,7 +331,7 @@ def create_mock_job(session_id: str, user: AuthUser = Depends(require_mock_user)
     }, PilotLimits.from_env())
     job_id = saved["job_id"]
 
-    job_queue.put_nowait(job_id)
+    enqueue_saved_job(job_id, job_queue)
 
     return {
         "job_id": job_id,

@@ -17,6 +17,8 @@ def build_catalog_prompt(preferences: dict) -> str:
         f'INTENDED USE: {use_case}',
         COMPOSITIONS.get(use_case, COMPOSITIONS['Product catalog']),
     ]
+    if preferences.get('shot_type') == 'Close-up':
+        lines.extend(['SHOT TYPE: Product close-up.', 'Frame a tight macro detail of the uploaded jewellery, prioritising visible stones, settings and metal texture. Preserve exact geometry and stone count. Do not invent unseen details, cut through the featured stone or setting, add people or model anatomy. This close-up overrides the standard full-piece composition; the piece must remain identifiable.'])
     if preferences.get('background'):
         lines.append(f"- Background: {preferences['background']}; retain the intended-use framing.")
     if model_type == 'Product only':

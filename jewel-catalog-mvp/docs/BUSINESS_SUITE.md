@@ -94,7 +94,8 @@ Each shop gets a stable, unique manifest ID/start URL/scope and generated monogr
 icons. Slugs stay fixed after naming changes so shared links keep working. The
 shared `/shop-sw.js` controls only `/shop/`; Firebase Hosting serves the script
 with no-cache headers. The worker caches only shell assets/offline help. Product
-lists, prices, catalog images, accounts and contact data are network-only. Offline
+lists, prices and catalog images may use a bounded 30-second browser/CDN HTTP
+cache as authorized by the owner; accounts and contact data remain network-only. Offline
 launch shows a reconnect screen, not a stale catalog. Do not promise universal
 install prompts, offline browsing or an App Store download.
 

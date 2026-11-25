@@ -60,13 +60,18 @@ def check_submission(rows, owner_id, now, limits):
         raise SubmissionError('GLOBAL_LIMIT')
     if limits.interval_seconds and any(row['owner_id'] == owner_id and row.get('submitted_at', 0) > now - limits.interval_seconds for row in rows):
         raise SubmissionError('RATE_LIMIT')
-    active = sum(row['owner_id'] == owner_id and row['status'] in ('received', 'queued', 'processing') for row in rows)
+    active = len({row.get('batch_id') or row.get('job_id') or f'legacy-row:{index}' for index, row in enumerate(rows) if row['owner_id'] == owner_id and row['status'] in ('received', 'queued', 'processing')})
     if active >= limits.active_user:
         raise SubmissionError('ACTIVE_LIMIT')
 
 
 def validate_deployment():
     from urllib.parse import urlparse
+    from app.job_dispatch import job_executor, redis_url
+    if job_executor() == 'celery':
+        redis_url('CELERY_BROKER_URL')
+    if os.getenv('REDIS_CACHE_URL'):
+        redis_url('REDIS_CACHE_URL')
     mode = os.getenv('GENERATION_MODE', 'mock')
     if mode not in ('mock', 'real'):
         raise ValueError('GENERATION_MODE must be mock or real.')

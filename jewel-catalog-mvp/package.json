@@ -7,7 +7,8 @@
     "dev": "vite",
     "dev:free": "python scripts/free_test.py",
     "dev:test-images": "python scripts/free_test.py --real-images",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/build-content.mjs",
+    "check:content": "node scripts/check-content.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

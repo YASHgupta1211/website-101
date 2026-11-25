@@ -72,7 +72,9 @@ def main():
     config.write_text(json.dumps({'emulators': {'auth': {'host': '127.0.0.1', 'port': 9099}, 'ui': {'enabled': False}, 'singleProjectMode': True}}), encoding='utf-8')
     common = {**os.environ, 'APP_ENV': 'development', 'FIREBASE_PROJECT_ID': PROJECT,
               'FIREBASE_AUTH_EMULATOR_HOST': '127.0.0.1:9099', 'DATA_BACKEND': 'sqlite',
-              'GENERATION_MODE': 'mock', 'OPENAI_API_KEY': '', 'SUPABASE_URL': '',
+              'GENERATION_MODE': 'mock', 'JOB_EXECUTOR': 'inline',
+              'CELERY_BROKER_URL': '', 'REDIS_CACHE_URL': '',
+              'OPENAI_API_KEY': '', 'SUPABASE_URL': '',
               'SUPABASE_SECRET_KEY': '', 'GOOGLE_APPLICATION_CREDENTIALS': '',
               'WHATSAPP_APP_SECRET': '', 'WHATSAPP_VERIFY_TOKEN': '',
               'ADMIN_UIDS': '', 'PILOT_ALLOWED_UIDS': '', 'DAILY_USER_LIMIT': '0', 'DAILY_GLOBAL_LIMIT': '0',

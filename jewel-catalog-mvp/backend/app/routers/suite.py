@@ -12,13 +12,13 @@ from urllib.parse import urlparse
 
 import qrcode
 from PIL import Image, ImageDraw, ImageFont
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.auth import AuthUser, require_user, require_verified_user
 from app.persistence import get_repository
 from app.suite_store import SuiteStore
 from app.supabase_backend import get_files
-from app.public_cache import icon_cache
+from app.public_cache import icon_cache, public_cached_bytes, catalog_cache_key, public_catalog_response
 
 router = APIRouter(prefix='/suite', tags=['Shop catalogs'])
 
@@ -38,6 +38,13 @@ def key(*parts):
 
 def flat(row):
     return {'id': row['id'], **row['data']}
+
+
+def catalog_products(shop):
+    products = [row for row in store().rows('products', shop_id=shop['id']) if not row['data'].get('removed')]
+    layout = store().rows('collections', shop_id=shop['id'], id=key('catalog-order', shop['id']))
+    positions = {pid: index for index, pid in enumerate(layout[0]['data']['product_ids'])} if layout else {}
+    return sorted(products, key=lambda row: positions.get(row['id'], len(positions)))
 
 
 def own_shop(user):
@@ -69,7 +76,7 @@ def owned_record(table, shop, item_id):
 
 def public_product(shop, pid):
     item = owned_record('products', shop, pid)
-    if not item['data']['published']:
+    if not item['data']['published'] or item['data'].get('removed'):
         raise HTTPException(404, 'Item not found.')
     return item
 
@@ -157,6 +164,10 @@ class CollectionBody(Body):
     published: bool = False
 
 
+class CatalogOrderBody(Body):
+    product_ids: list[str] = Field(max_length=5000)
+
+
 class CustomerBody(Body):
     name: str = Field(min_length=1, max_length=80)
     consent: bool
@@ -216,8 +227,28 @@ def update_storefront(body: StorefrontBody, user: AuthUser = Depends(require_ver
 @router.get('/owner/catalog')
 def owner_catalog(user: AuthUser = Depends(require_verified_user)):
     shop = own_shop(user)
-    return {'shop': flat(shop), 'products': [flat(row) for row in store().rows('products', shop_id=shop['id'])],
-            'collections': [flat(row) for row in store().rows('collections', shop_id=shop['id'])]}
+    products = catalog_products(shop)
+    active_ids = {row['id'] for row in products}
+    collections = [{**flat(row), 'product_ids': [pid for pid in row['data']['product_ids'] if pid in active_ids]}
+                   for row in store().rows('collections', shop_id=shop['id']) if row['data'].get('kind') != 'catalog_layout']
+    return {'shop': flat(shop), 'products': [flat(row) for row in products], 'collections': collections}
+
+
+@router.put('/owner/catalog/order')
+def reorder_catalog(body: CatalogOrderBody, user: AuthUser = Depends(require_verified_user)):
+    shop = own_shop(user)
+    ids = body.product_ids
+    if len(ids) != len(set(ids)):
+        raise HTTPException(422, 'Each product must appear once in the catalog order.')
+    current = {row['id'] for row in catalog_products(shop)}
+    if set(ids) - current:
+        raise HTTPException(404, 'One or more products are no longer in your catalog.')
+    if current - set(ids):
+        raise HTTPException(409, 'Your catalog changed. Reload it before rearranging.')
+    # A separate private layout record avoids overwriting concurrent shop/rate edits.
+    store().put('collections', record('collections', shop['id'], user.uid, key('catalog-order', shop['id']),
+        {'kind': 'catalog_layout', 'name': 'Catalog order', 'product_ids': ids, 'published': False}))
+    return {'product_ids': ids}
 
 
 @router.post('/owner/products')
@@ -249,6 +280,8 @@ def save_product(body: ProductBody, user: AuthUser = Depends(require_verified_us
 def edit_product(pid: str, body: ProductBody, user: AuthUser = Depends(require_verified_user)):
     shop = own_shop(user)
     old = owned_record('products', shop, pid)
+    if old['data'].get('removed'):
+        raise HTTPException(404, 'This product was removed from the catalog.')
     if body.job_id != old['data']['job_id']:
         raise HTTPException(422, 'The source image cannot be replaced. Add a new product instead.')
     old['data'].update(name=body.name, category=body.category, price=str(body.price) if body.price is not None else None, published=body.published)
@@ -256,11 +289,23 @@ def edit_product(pid: str, body: ProductBody, user: AuthUser = Depends(require_v
     return flat(old)
 
 
+@router.delete('/owner/products/{pid}', status_code=204)
+def remove_product(pid: str, user: AuthUser = Depends(require_verified_user)):
+    shop = own_shop(user)
+    item = owned_record('products', shop, pid)
+    if not item['data'].get('removed'):
+        item['data'].update(removed=True, published=False)
+        store().put('products', item)
+    return Response(status_code=204)
+
+
 @router.get('/owner/products/{pid}/image')
 def owner_image(pid: str, user: AuthUser = Depends(require_verified_user)):
     from app.main import image_response, UPLOAD_DIR, GENERATED_DIR
     shop = own_shop(user)
     row = owned_record('products', shop, pid)
+    if row['data'].get('removed'):
+        raise HTTPException(404, 'This product was removed from the catalog.')
     files = get_files(UPLOAD_DIR, GENERATED_DIR)
     return image_response(files.location(user.uid,row['data']['asset'],'result.png'))
 
@@ -271,7 +316,8 @@ def save_collection(cid: str, body: CollectionBody, user: AuthUser = Depends(req
         raise HTTPException(422, 'Invalid collection reference.')
     shop = own_shop(user)
     for pid in body.product_ids:
-        owned_record('products', shop, pid)
+        if owned_record('products', shop, pid)['data'].get('removed'):
+            raise HTTPException(404, 'A selected product was removed from your catalog.')
     # Prefixing the identifier avoids cross-shop upsert collisions.
     row = record('collections', shop['id'], user.uid, key(shop['id'], cid), {'key': cid, 'name': body.name, 'product_ids': list(dict.fromkeys(body.product_ids)), 'published': body.published})
     store().put('collections', row)
@@ -309,9 +355,14 @@ def shop_qr(collection: str | None = None, user: AuthUser = Depends(require_veri
 
 
 @router.get('/public/{slug}')
-def catalog(slug: str, collection: str | None = None):
+def catalog(slug: str, request: Request, collection: str | None = None):
+    return public_catalog_response(request, catalog_cache_key('catalog', slug, collection),
+                                   lambda: json.dumps(catalog_data(slug, collection), separators=(',', ':')).encode(), 'application/json')
+
+
+def catalog_data(slug, collection=None):
     shop = public_shop(slug)
-    products = [row for row in store().rows('products', shop_id=shop['id']) if row['data']['published']]
+    products = [row for row in catalog_products(shop) if row['data']['published']]
     collections = [row for row in store().rows('collections', shop_id=shop['id']) if row['data']['published']]
     selected = None
     if collection:
@@ -329,12 +380,17 @@ def catalog(slug: str, collection: str | None = None):
 
 
 @router.get('/public/{slug}/images/{pid}')
-def catalog_image(slug: str, pid: str):
-    from app.main import image_response, UPLOAD_DIR, GENERATED_DIR
-    shop = public_shop(slug)
-    row = public_product(shop, pid)
-    files = get_files(UPLOAD_DIR, GENERATED_DIR)
-    return image_response(files.location(shop['owner_id'], row['data']['asset'], 'result.png'))
+def catalog_image(slug: str, pid: str, request: Request):
+    def read_image():
+        from app.main import UPLOAD_DIR, GENERATED_DIR
+        shop = public_shop(slug)
+        row = public_product(shop, pid)
+        files = get_files(UPLOAD_DIR, GENERATED_DIR)
+        try:
+            return files.read(files.location(shop['owner_id'], row['data']['asset'], 'result.png'))
+        except FileNotFoundError:
+            raise HTTPException(404, 'Image is not available.') from None
+    return public_catalog_response(request, catalog_cache_key('image', slug, pid), read_image, 'image/png')
 
 
 @router.get('/public/{slug}/icon/{size}.png')
@@ -352,7 +408,7 @@ def app_icon(slug: str, size: int):
         return output.getvalue()
 
     # Publication is checked above on every request, even when the render is cached.
-    cached = icon_cache.get_or_create((shop['id'], shop['data']['name'], shop['data']['colour'], size), render_icon)
+    cached = public_cached_bytes(('shop-icon', shop['id'], shop['data']['name'], shop['data']['colour'], size), render_icon, icon_cache)
     return Response(cached.body, media_type='image/png')
 
 
