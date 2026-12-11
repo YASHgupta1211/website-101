@@ -8,6 +8,8 @@ import hashlib
 import logging
 import re
 from contextlib import asynccontextmanager
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from typing import Literal
 
 from fastapi.params import Form
 from app.worker import GENERATED_DIR, job_queue, worker_loop
@@ -19,17 +21,20 @@ from fastapi.responses import Response, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers.whatsapp import router as whatsapp_router
 from app.services.preferences import CatalogPreferences
-from app.services.uploads import MAX_FILE_SIZE, normalize_image
+from app.services.uploads import MAX_FILE_SIZE, normalize_image, normalize_profile_picture
 from app.routers.batches import router as batches_router
 from pydantic import BaseModel, Field, ValidationError
 from app.auth import AuthUser, require_user, require_verified_user
 from app.persistence import get_repository
 from app.supabase_backend import DataStoreError, get_files
-from app.job_policy import PilotLimits, SubmissionError, check_invitation, validate_deployment
+from app.job_policy import PilotLimits, SubmissionError, invited_uids, validate_deployment
 from app.maintenance import maintenance_loop
-from app.wallet import PLANS
+from app.wallet import PLANS, profile_field_checks
+from app.job_status import progress
 from app.public_cache import plans_cache, etag_matches, public_cached_bytes, cache_age, invalidate_catalog_cache
-from app.routers.suite import router as suite_router, require_studio_owner
+from app.routers.suite import router as suite_router, require_studio_access, verified_email_and_phone
+from app.routers.payments import router as payments_router, checkout_enabled, gateway_config, payment_reconciliation_loop
+from app.request_limits import RequestLimits, require_generation_upload
 
 
 @asynccontextmanager
@@ -37,14 +42,19 @@ async def lifespan(app: FastAPI):
     validate_deployment()
     await asyncio.to_thread(init_db)
     tasks = []
+    if gateway_config():
+        await asyncio.to_thread(check_payment_schema)
+        tasks.append(asyncio.create_task(payment_reconciliation_loop()))
     if job_executor() == 'inline':
-        tasks = [asyncio.create_task(worker_loop()), asyncio.create_task(maintenance_loop())]
+        tasks.extend([asyncio.create_task(worker_loop()), asyncio.create_task(maintenance_loop())])
     try:
         yield
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        from app.shared_demo import cleanup_demo_accounts
+        await asyncio.to_thread(cleanup_demo_accounts)
 
 
 app = FastAPI(
@@ -55,12 +65,16 @@ app = FastAPI(
 app.include_router(whatsapp_router)
 app.include_router(suite_router)
 app.include_router(batches_router)
+app.include_router(payments_router)
+from app.shared_demo import router as demo_router
+app.include_router(demo_router)
 
 ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv(
     'ALLOWED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173'
 ).split(',') if origin.strip()]
 logger = logging.getLogger(__name__)
 
+app.add_middleware(RequestLimits)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -92,8 +106,11 @@ async def private_responses(request, call_next):
     public_catalog = (request.method in ('GET', 'HEAD') and response.status_code in (200, 304)
                       and re.fullmatch(r'/suite/public/[^/]+(?:/images/[^/]+)?', request.url.path)
                       and response.headers.get('Cache-Control', '').startswith('public,'))
-    if not public_catalog and request.url.path.startswith(("/jobs", "/batches", "/me", "/wallet", "/suite", "/webhooks/whatsapp/mock")):
+    if not public_catalog and request.url.path.startswith(("/jobs", "/batches", "/me", "/wallet", "/suite", "/payments", "/webhooks")):
         response.headers["Cache-Control"] = "private, no-store"
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    if os.getenv('APP_ENV') == 'production':
+        response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
     response.headers.setdefault("Cache-Control", "no-store")
     return response
 
@@ -111,6 +128,11 @@ CATALOG_BACKGROUNDS = {
 
 def init_db():
     get_repository(DB_PATH).initialize()
+
+
+def check_payment_schema():
+    from app.supabase_backend import SupabaseAPI
+    SupabaseAPI().rows('credit_orders', {'select': 'id,state', 'limit': '0'})
 
 
 @app.exception_handler(DataStoreError)
@@ -133,18 +155,45 @@ def health_check():
 
 @app.get('/generation-settings')
 def generation_settings():
-    return {'mode': 'mock' if worker.MOCK_GENERATION else 'real', 'credit_cost': 0 if worker.MOCK_GENERATION else 1}
+    return {'mode': 'mock' if worker.MOCK_GENERATION else 'real', 'credit_cost': 0 if worker.MOCK_GENERATION else 1,
+            'creative_wishes': True, 'white_background_shot': True}
 
 
 @app.get('/wallet')
-def get_wallet(user: AuthUser = Depends(require_studio_owner)):
+def get_wallet(user: AuthUser = Depends(require_studio_access)):
     return get_repository(DB_PATH).get_wallet(user.uid)
+
+
+def studio_phone_verification_enabled():
+    return os.getenv('STUDIO_PHONE_VERIFICATION_ENABLED', '0') == '1'
+
+
+def onboarding_eligible(user):
+    invited = invited_uids()
+    return bool(user.email_verified and user.email.strip() and not (user.demo or user.local_guest)
+                and (not invited or user.uid in invited))
+
+
+@app.post('/wallet/onboarding')
+def reconcile_onboarding(user: AuthUser = Depends(require_studio_access)):
+    if not onboarding_eligible(user):
+        raise HTTPException(403, 'Welcome credits require an eligible account with a verified email.')
+    email_key = hashlib.sha256(user.email.strip().lower().encode()).hexdigest()
+    return get_repository(DB_PATH).reconcile_onboarding(user.uid, email_key, verified_email_and_phone(user))
+
+
+@app.post('/wallet/welcome')
+def claim_welcome(user: AuthUser = Depends(require_studio_access)):
+    result = reconcile_onboarding(user)
+    if result['milestones']['email'] == 'already_used':
+        raise HTTPException(409, 'This email address has already been used to claim welcome credits.')
+    return {'status': 'granted' if result['awarded'] else 'already_claimed'}
 
 
 @app.get('/plans')
 def get_plans(request: Request):
     body = json.dumps(
-        {'currency': 'INR', 'checkout_enabled': False, 'plans': PLANS},
+        {'currency': 'INR', 'checkout_enabled': checkout_enabled(), 'plans': PLANS},
         separators=(',', ':'), ensure_ascii=False,
     ).encode('utf-8')
     cached = public_cached_bytes(('plans-v2', hashlib.sha256(body).hexdigest()), lambda: body, plans_cache)
@@ -160,10 +209,9 @@ async def create_job(
     image: UploadFile = File(...),
     style: str = Form("ivory"),
     preferences: str | None = Form(None),
-    user: AuthUser = Depends(require_studio_owner),
+    user: AuthUser = Depends(require_generation_upload, scope='function'),
     idempotency_key: str | None = Header(None, min_length=16, max_length=128, pattern="^[A-Za-z0-9_-]+$"),
 ):
-    check_invitation(user.uid)
     if style not in CATALOG_BACKGROUNDS:
         raise HTTPException(status_code=400, detail="Invalid catalog style.")
     try:
@@ -216,38 +264,133 @@ def list_jobs(
     limit: int = Query(12, ge=1, le=100),
 ):
     rows = get_repository(DB_PATH).list_jobs(user.uid, limit)
-    return [{
+    return [job_history_item(row) for row in rows]
+
+
+def job_history_item(row):
+    return {
         "job_id": row["job_id"], "status": row["status"], "batch_id": row.get("batch_id"),
         "preferences": json.loads(row["preferences_json"]),
         "filename": row["filename"], "created_at": row["created_at"],
-    } for row in rows]
+        **progress(row),
+    }
+
+
+@app.get("/jobs/history")
+def list_creation_history(
+    user: AuthUser = Depends(require_verified_user),
+    cursor: str | None = Query(None, min_length=1, max_length=512),
+):
+    before = None
+    if cursor is not None:
+        try:
+            if not re.fullmatch(r'[A-Za-z0-9_-]+', cursor):
+                raise ValueError
+            values = json.loads(urlsafe_b64decode(cursor + '=' * (-len(cursor) % 4)))
+            if (not isinstance(values, list) or len(values) != 2
+                    or any(not isinstance(value, str) or len(value) > 128
+                           or (value != '' and not value.isprintable()) for value in values)
+                    or not values[1]):
+                raise ValueError
+            before = tuple(values)
+        except ValueError:
+            raise HTTPException(400, 'Invalid creations page.') from None
+    page_size = 24
+    rows = get_repository(DB_PATH).list_jobs_page(user.uid, page_size + 1, before)
+    next_cursor = None
+    if len(rows) > page_size:
+        last = rows[page_size - 1]
+        boundary = json.dumps((last['created_at'], last['job_id'])).encode()
+        next_cursor = urlsafe_b64encode(boundary).decode().rstrip('=')
+    return {'jobs': [job_history_item(row) for row in rows[:page_size]], 'next_cursor': next_cursor}
 
 
 class ProfileUpdate(BaseModel):
     name: str = Field(max_length=80)
     business: str = Field(max_length=120)
+    city: str | None = Field(default=None, max_length=80)
+    studio_role: Literal['', 'shop_owner', 'designer_maker', 'online_seller', 'personal', 'other'] | None = None
+    age_range: Literal['', 'under_25', '25_34', '35_44', '45_54', '55_plus', 'prefer_not_to_say'] | None = None
+
+
+def profile_details(user, row):
+    city = row.get('city', '')
+    studio_role = row.get('studio_role', '')
+    email_verified = bool(user.email_verified and user.email)
+    phone_verified = bool(re.fullmatch(r'\+[1-9][0-9]{7,14}', user.phone))
+    rewards_available = onboarding_eligible(user)
+    fields = profile_field_checks(row['name'], row.get('name_confirmed'), city, studio_role, row['business'])
+    checks = (email_verified, phone_verified, *fields)
+    return {
+        'uid': user.uid, 'name': row['name'], 'business': row['business'],
+        'city': city, 'studio_role': studio_role, 'age_range': row.get('age_range', ''),
+        'email': user.email, 'phone': user.phone, 'email_verified': email_verified,
+        'phone_verified': phone_verified, 'onboarding_rewards_available': rewards_available,
+        'phone_verification_available': rewards_available and studio_phone_verification_enabled(),
+        'avatar_version': row.get('avatar_version'), 'profile_saved': bool(row.get('name_confirmed')),
+        'completion': round(100 * sum(checks) / len(checks)),
+    }
 
 
 @app.get("/me")
 def get_profile(user: AuthUser = Depends(require_user)):
-    row = get_repository(DB_PATH).get_profile(user.uid, user.name)
-    return {
-        "uid": user.uid, "name": row["name"], "business": row["business"],
-        "email": user.email, "phone": user.phone,
-        "email_verified": user.email_verified,
-    }
+    return profile_details(user, get_repository(DB_PATH).get_profile(user.uid, user.name))
 
 
 @app.put("/me")
 def update_profile(body: ProfileUpdate, user: AuthUser = Depends(require_user)):
-    get_repository(DB_PATH).save_profile(user.uid, body.name.strip(), body.business.strip())
+    get_repository(DB_PATH).save_profile(user.uid, body.name.strip(), body.business.strip(),
+                                       city=body.city.strip() if body.city is not None else None,
+                                       studio_role=body.studio_role, age_range=body.age_range)
     return get_profile(user)
+
+
+def require_picture_account(user: AuthUser = Depends(require_verified_user)):
+    if user.demo or user.local_guest:
+        raise HTTPException(403, 'Sign in to a regular account to change your profile picture.')
+    return user
+
+
+@app.get('/me/avatar')
+def get_profile_picture(user: AuthUser = Depends(require_picture_account)):
+    version = get_repository(DB_PATH).get_profile(user.uid, user.name).get('avatar_version')
+    if not version:
+        raise HTTPException(404, 'No profile picture has been added.')
+    files = get_files(UPLOAD_DIR, GENERATED_DIR)
+    return image_response(files.location(user.uid, 'avatar-' + version, 'avatar.png'))
+
+
+def change_profile_picture(user, picture=None):
+    repository = get_repository(DB_PATH)
+    files = get_files(UPLOAD_DIR, GENERATED_DIR)
+    repository.get_profile(user.uid, user.name)
+    version = uuid4().hex if picture is not None else None
+    if version:
+        files.write(files.location(user.uid, 'avatar-' + version, 'avatar.png'), picture)
+    previous = repository.swap_profile_avatar(user.uid, version)
+    if previous:
+        try:
+            files.delete(files.location(user.uid, 'avatar-' + previous, 'avatar.png'))
+        except (DataStoreError, OSError):
+            logger.warning('Could not remove a superseded private profile picture.')
+    return profile_details(user, repository.get_profile(user.uid, user.name))
+
+
+@app.put('/me/avatar')
+async def put_profile_picture(image: UploadFile = File(...), user: AuthUser = Depends(require_picture_account)):
+    picture = await normalize_profile_picture(image)
+    return await asyncio.to_thread(change_profile_picture, user, picture)
+
+
+@app.delete('/me/avatar')
+def delete_profile_picture(user: AuthUser = Depends(require_picture_account)):
+    return change_profile_picture(user)
 
 
 @app.get("/jobs/{job_id}")
 def get_job(job_id: str, user: AuthUser = Depends(require_verified_user)):
     job = owned_job(job_id, user.uid)
-    return {"job_id": job["job_id"], "status": job["status"]}
+    return {"job_id": job["job_id"], "status": job["status"], **progress(job)}
 
 
 def owned_job(job_id, owner_id):

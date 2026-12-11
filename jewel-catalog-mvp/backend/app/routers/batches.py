@@ -13,11 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from app import worker
 from app.auth import AuthUser, require_verified_user
 from app.job_dispatch import notify_saved_job
-from app.job_policy import PilotLimits, check_invitation
+from app.job_policy import PilotLimits
 from app.persistence import get_repository
-from app.routers.suite import require_studio_owner
+from app.request_limits import require_generation_upload
 from app.services.preferences import CatalogPreferences
 from app.services.uploads import normalize_image
+from app.job_status import progress
 from app.supabase_backend import get_files
 
 router = APIRouter(prefix='/batches', tags=['Bulk generation'])
@@ -25,10 +26,16 @@ router = APIRouter(prefix='/batches', tags=['Bulk generation'])
 
 class PhotoBrief(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    outputs: list[CatalogPreferences] = Field(min_length=1, max_length=4)
+    outputs: list[CatalogPreferences] = Field(min_length=1, max_length=8)
 
     @model_validator(mode='after')
     def unique_outputs(self):
+        if any(item.shot_style for item in self.outputs):
+            if len({item.jewellery_type for item in self.outputs}) != 1 or not all(item.shot_style for item in self.outputs):
+                raise ValueError('Choose one product per studio request.')
+            if len({item.shot_style for item in self.outputs}) != len(self.outputs):
+                raise ValueError('Choose each shot style once.')
+            return self
         if len({(item.model_type, item.shot_type) for item in self.outputs}) != len(self.outputs):
             raise ValueError('Choose each output type once per photo.')
         return self
@@ -39,11 +46,19 @@ class BatchBrief(BaseModel):
     photos: list[PhotoBrief] = Field(min_length=1, max_length=10)
 
 
+    @model_validator(mode='after')
+    def one_studio_product(self):
+        if len(self.photos) > 1 and any(photo.outputs[0].shot_style for photo in self.photos):
+            raise ValueError('Upload one product photo for studio styles.')
+        return self
+
+
 def batch_response(batch_id, jobs):
     return {'batch_id': batch_id, 'upload_complete': all(job['source_ready'] or job['status'] not in ('received', 'queued') for job in jobs), 'jobs': [{
         'job_id': job['job_id'], 'batch_id': batch_id, 'status': job['status'],
         'filename': job['filename'], 'created_at': job['created_at'],
         'preferences': json.loads(job['preferences_json']),
+        **progress(job),
     } for job in jobs]}
 
 
@@ -73,17 +88,16 @@ async def create_batch(
     brief: str = Form(..., max_length=65536),
     expected_mode: Literal['mock', 'real'] | None = Form(None),
     idempotency_key: str = Header(..., min_length=16, max_length=96, pattern='^[A-Za-z0-9_-]+$'),
-    user: AuthUser = Depends(require_studio_owner),
+    user: AuthUser = Depends(require_generation_upload, scope='function'),
 ):
     from app.main import DB_PATH, UPLOAD_DIR, GENERATED_DIR
-    check_invitation(user.uid)
     actual_mode = 'mock' if worker.MOCK_GENERATION else 'real'
     if expected_mode and expected_mode != actual_mode:
         raise HTTPException(412, 'Generation mode changed. Refresh the studio and review the credit cost before confirming.')
     try:
         choices = BatchBrief.model_validate_json(brief)
     except ValidationError:
-        raise HTTPException(422, 'Choose one to four supported output types and valid preferences for every photo.') from None
+        raise HTTPException(422, 'Check the jewellery type, unique shot styles and preferences for each photo.') from None
     if len(images) != len(choices.photos):
         raise HTTPException(422, 'Each uploaded photo needs its own guided answers.')
     if sum(image.size or 0 for image in images) > 50 * 1024 * 1024:

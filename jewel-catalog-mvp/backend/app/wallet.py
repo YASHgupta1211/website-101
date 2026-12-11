@@ -41,6 +41,66 @@ END;
 """
 
 
+WELCOME_CREDITS = 5
+
+EMAIL_WELCOME_CREDITS = 2
+
+
+def profile_field_checks(name, name_confirmed, city, studio_role, business):
+    checks = (bool(name_confirmed and name.strip()), bool(city.strip()), bool(studio_role.strip()))
+    return checks if studio_role == 'personal' else (*checks, bool(business.strip()))
+
+
+def claim_onboarding_credits(conn, uid, email_key, phone_verified):
+    """Run inside the same write transaction as the wallet ledger updates."""
+    entries = dict(conn.execute(
+        """SELECT kind, SUM(amount) FROM wallet_entries
+           WHERE owner_id=? AND kind IN ('welcome','onboarding_email','onboarding_profile','onboarding_phone',
+                                        'onboarding_email_topup','onboarding_profile_topup')
+           GROUP BY kind""",
+        (uid,),
+    ))
+    conn.execute('INSERT OR IGNORE INTO onboarding_emails(email_key,owner_id) VALUES (?,?)', (email_key, uid))
+    own_email = conn.execute('SELECT owner_id FROM onboarding_emails WHERE email_key=?', (email_key,)).fetchone()[0] == uid
+    if 'welcome' in entries:
+        return {'milestones': dict.fromkeys(('email', 'profile', 'phone'), 'legacy'),
+                'awarded': 0, 'profile_credits_remaining': 0}
+
+    # Use lifetime welcome awards, including retired phone rewards, even after credits are spent.
+    previously_awarded = sum(entries.values())
+    profile_earned = 'onboarding_profile' in entries and previously_awarded >= WELCOME_CREDITS
+    milestones = {
+        'email': 'earned' if own_email else 'already_used',
+        'profile': 'earned' if profile_earned else 'pending',
+        'phone': 'earned' if 'onboarding_phone' in entries else 'unavailable',
+    }
+    if not own_email:
+        return {'milestones': milestones, 'awarded': 0, 'profile_credits_remaining': 0}
+
+    profile = conn.execute(
+        'SELECT name, name_confirmed, city, studio_role, business FROM users WHERE uid=?',
+        (uid,),
+    ).fetchone()
+    targets = [('onboarding_email', EMAIL_WELCOME_CREDITS)]
+    if phone_verified and profile and all(profile_field_checks(*profile)):
+        milestones['profile'] = 'earned'
+        targets.append(('onboarding_profile', WELCOME_CREDITS))
+
+    awarded = 0
+    for kind, target in targets:
+        amount = target - previously_awarded - awarded
+        if amount > 0:
+            if kind in entries:
+                kind += '_topup'
+            conn.execute('INSERT INTO wallet_entries(entry_id,owner_id,amount,kind) VALUES (?,?,?,?)',
+                         (f'{kind}:{uid}', uid, amount, kind))
+            awarded += amount
+    if awarded:
+        conn.execute('INSERT INTO wallets(owner_id,balance) VALUES (?,?) '
+                     'ON CONFLICT(owner_id) DO UPDATE SET balance=wallets.balance+excluded.balance', (uid, awarded))
+    return {'milestones': milestones, 'awarded': awarded,
+            'profile_credits_remaining': max(0, WELCOME_CREDITS - previously_awarded - awarded)}
+
 PLANS = [
     {'id': 'starter', 'name': 'Starter', 'original_price': 199, 'price': 99, 'credits': 10},
     {'id': 'seller', 'name': 'Seller', 'original_price': 1999, 'price': 999, 'credits': 120},

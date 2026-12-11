@@ -4,6 +4,7 @@ import gc
 import json
 import os
 import tempfile
+import time
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -41,7 +42,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         self.directory = tempfile.TemporaryDirectory()
         root = Path(self.directory.name)
         self.patches = [
-            patch.dict(os.environ, {"DATA_BACKEND": "sqlite", "DAILY_USER_LIMIT": "1000", "DAILY_GLOBAL_LIMIT": "10000", "SUBMISSION_INTERVAL_SECONDS": "0", "ACTIVE_USER_LIMIT": "100", "PILOT_ALLOWED_UIDS": ""}),
+            patch.dict(os.environ, {"DATA_BACKEND": "sqlite", "GENERATION_MODE": "mock", "DAILY_USER_LIMIT": "1000", "DAILY_GLOBAL_LIMIT": "10000", "SUBMISSION_INTERVAL_SECONDS": "0", "ACTIVE_USER_LIMIT": "100", "PILOT_ALLOWED_UIDS": ""}),
             patch.object(self.main, 'DB_PATH', root / 'jobs.db'),
             patch.object(self.worker, 'DB_PATH', root / 'jobs.db'),
             patch.object(self.whatsapp, 'DB_PATH', root / 'jobs.db'),
@@ -227,6 +228,13 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             response = await self.client.post('/jobs', files={'image': ('photo.png', contents, content_type)})
             self.assertEqual(response.status_code, expected, response.text)
 
+    async def test_upload_rejects_webp_even_with_png_content_type(self):
+        with BytesIO() as buffer:
+            Image.new('RGB', (16, 16)).save(buffer, format='WEBP')
+            response = await self.client.post('/jobs', files={'image': ('photo.png', buffer.getvalue(), 'image/png')})
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn('JPG or PNG', response.json()['detail'])
+
     async def test_source_recovery_and_completed_result(self):
         response = await self.submit()
         job_id = response.json()['job_id']
@@ -254,6 +262,46 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             await self.run_job(job_id)
         self.assertEqual((await self.client.get(f'/jobs/{job_id}')).json()['status'], 'failed')
 
+    async def test_provider_rate_limit_status_is_private_and_safe(self):
+        from openai import RateLimitError
+        job_id = (await self.submit()).json()['job_id']
+        error = RateLimitError('private diagnostic', response=httpx.Response(429,
+            request=httpx.Request('POST', 'https://provider.invalid'), headers={'Retry-After': '60'}),
+            body={'code': 'rate_limit_exceeded', 'type': 'rate_limit_error'})
+        with patch.object(self.worker, 'MOCK_GENERATION', False), patch.object(self.worker, 'generate_catalog_image', side_effect=error):
+            await self.run_job(job_id)
+        response = await self.client.get('/jobs/' + job_id)
+        self.assertEqual(response.json()['status'], 'queued')
+        self.assertIn('automatically', response.json()['message'])
+        self.assertGreater(response.json()['retry_after'], 0)
+        self.assertIn('no-store', response.headers['cache-control'])
+        self.assertNotIn('private diagnostic', response.text)
+        self.assertNotIn('lease_token', response.text)
+        history = (await self.client.get('/jobs')).json()
+        self.assertEqual(history[0]['message'], response.json()['message'])
+        self.user = self.AuthUser(uid='seller-b', email_verified=True)
+        self.assertEqual((await self.client.get('/jobs/' + job_id)).status_code, 404)
+
+    async def test_background_generation_keeps_api_responsive(self):
+        from threading import Event
+        started, release = Event(), Event()
+        job_id = (await self.submit()).json()['job_id']
+        def slow_provider(source, output, preferences):
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError('Fixture timed out')
+            Path(output).write_bytes(self.image)
+        with patch.object(self.worker, 'MOCK_GENERATION', False), patch.object(self.worker, 'generate_catalog_image', slow_provider):
+            task = asyncio.create_task(self.run_job(job_id))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 3))
+                self.assertEqual((await asyncio.wait_for(self.client.get('/health'), 1)).json(), {'status': 'ok'})
+                self.assertEqual((await self.client.get('/jobs/' + job_id)).json()['status'], 'processing')
+            finally:
+                release.set()
+                await task
+        self.assertEqual((await self.client.get('/jobs/' + job_id)).json()['status'], 'completed')
+
     async def test_whatsapp_mock_still_creates_product_job(self):
         prefix = '/webhooks/whatsapp/mock'
         session_id = (await self.client.post(f'{prefix}/start')).json()['session_id']
@@ -272,7 +320,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_anonymous_requests_are_denied(self):
         self.main.app.dependency_overrides.clear()
-        for path in ['/me', '/jobs', '/jobs/unknown', '/jobs/unknown/source', '/jobs/unknown/result']:
+        for path in ['/me', '/jobs', '/jobs/history', '/jobs/unknown', '/jobs/unknown/source', '/jobs/unknown/result']:
             response = await self.client.get(path)
             self.assertEqual(response.status_code, 401, response.text)
         self.assertEqual((await self.submit()).status_code, 401)
@@ -289,6 +337,48 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         for suffix in ['', '/source', '/result']:
             response = await self.client.get(f'/jobs/{job_id}{suffix}')
             self.assertEqual(response.status_code, 404, response.text)
+
+    def seed_creations(self, records):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.main.DB_PATH)) as connection, connection:
+            connection.executemany(
+                "INSERT INTO jobs(job_id, owner_id, deleted_at, created_at, status, image_path)"
+                " VALUES (?, ?, ?, ?, 'completed', '')",
+                records,
+            )
+
+    async def test_recent_creations_paginate_without_a_total_cap(self):
+        timestamp = '2026-01-01T00:00:00+00:00'
+        ids = [f'creation-{index:03}' for index in range(105)]
+        self.seed_creations([(job_id, 'seller-a', 0, timestamp) for job_id in ids] + [
+            ('other-creation', 'seller-b', 0, timestamp),
+            ('hidden-creation', 'seller-a', 1, timestamp),
+            ('imported-creation', 'seller-a', 0, ''),
+        ])
+        expected = list(reversed(ids)) + ['imported-creation']
+        response = await self.client.get('/jobs/history')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers['cache-control'], 'private, no-store')
+        page = response.json()
+        displayed = [record['job_id'] for record in page['jobs']]
+        self.assertEqual(displayed, expected[:24])
+        first_cursor = page['next_cursor']
+        self.assertTrue(first_cursor)
+        self.assertEqual((await self.client.delete(f'/jobs/{displayed[-1]}')).status_code, 204)
+        self.seed_creations([('new-creation', 'seller-a', 0, '2026-01-02T00:00:00+00:00')])
+        for _ in range(4):
+            response = await self.client.get('/jobs/history', params={'cursor': page['next_cursor']})
+            self.assertEqual(response.status_code, 200, response.text)
+            page = response.json()
+            displayed.extend(record['job_id'] for record in page['jobs'])
+        self.assertIsNone(page['next_cursor'])
+        self.assertEqual(displayed, expected)
+        self.assertEqual(len((await self.client.get('/jobs')).json()), 12)
+        self.assertEqual((await self.client.get('/jobs/history', params={'cursor': 'invalid!'})).status_code, 400)
+        self.user = self.AuthUser(uid='seller-b', email_verified=True)
+        self.assertEqual([row['job_id'] for row in (await self.client.get('/jobs/history')).json()['jobs']], ['other-creation'])
+        self.assertEqual((await self.client.get('/jobs/history', params={'cursor': first_cursor})).json()['jobs'], [])
 
     async def test_unverified_email_cannot_use_generation(self):
         self.user = self.AuthUser(uid='unverified', email='new@example.com')
@@ -453,16 +543,20 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_delete_is_owner_scoped_and_cleanup_removes_files(self):
         from app import maintenance
         from app.supabase_backend import get_files
-        job_id = (await self.submit()).json()['job_id']
+        with patch('time.time', return_value=time.time() - 45 * 86400):
+            job_id = (await self.submit()).json()['job_id']
         self.assertEqual((await self.client.delete(f'/jobs/{job_id}')).status_code, 409)
         await self.run_job(job_id)
         self.user = self.AuthUser(uid='seller-b', email_verified=True)
         self.assertEqual((await self.client.delete(f'/jobs/{job_id}')).status_code, 404)
         self.user = self.AuthUser(uid='seller-a', email_verified=True)
+        files = get_files(self.main.UPLOAD_DIR, self.worker.GENERATED_DIR)
+        with patch.object(maintenance, 'get_files', return_value=files), patch.dict(os.environ, {'IMAGE_RETENTION_DAYS': '30', 'PUBLIC_DEMO_MODE': '0'}):
+            self.assertEqual(maintenance.cleanup_once(self.main.DB_PATH), 0)
+        self.assertEqual((await self.client.get(f'/jobs/{job_id}/source')).status_code, 200)
         self.assertEqual((await self.client.delete(f'/jobs/{job_id}')).status_code, 204)
         self.assertEqual((await self.client.get(f'/jobs/{job_id}/source')).status_code, 404)
         self.assertEqual((await self.client.get('/jobs')).json(), [])
-        files = get_files(self.main.UPLOAD_DIR, self.worker.GENERATED_DIR)
         with patch.object(maintenance, 'get_files', return_value=files):
             self.assertEqual(maintenance.cleanup_once(self.main.DB_PATH), 1)
             self.assertEqual(maintenance.cleanup_once(self.main.DB_PATH), 0)
@@ -540,6 +634,44 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(job['status'] == 'mock_completed' for job in tracked.json()['jobs']))
         # The original remains available through the existing owner-scoped path.
         self.assertEqual((await self.client.get('/jobs/' + first['job_id'] + '/source')).status_code, 200)
+
+    async def test_studio_creative_wishes_persist_per_output_and_reach_worker(self):
+        from app.supabase_backend import get_files
+        source = [('images', ('ring.png', self.image, 'image/png'))]
+        base = {'jewellery_type': 'Ring', 'export_preset': 'Instagram Story'}
+        guided = {**base, 'shot_style': 'Studio', 'wish_presets': ['soft_daylight', 'minimal_studio']}
+        creative = {**base, 'shot_style': 'Modern Wear', 'model_type': 'Female', 'age_range': '40-50',
+                    'skin_tone': 'Deep', 'background': 'Luxury studio', 'outfit': 'Formal',
+                    'wish_presets': ['underwater', 'dramatic_shadows'], 'notes': '  Keep the stones easy to see.  ',
+                    'creative_direction': 'surprise'}
+        for invalid_ideas in (['unsupported'], ['soft_daylight', 'dramatic_shadows'], ['natural_pose']):
+            invalid = await self.submit_batch([{'outputs': [{**guided, 'wish_presets': invalid_ideas}]}], files=source)
+            self.assertEqual(invalid.status_code, 422, invalid.text)
+        response = await self.submit_batch([{'outputs': [guided, creative]}], files=source)
+        self.assertEqual(response.status_code, 202, response.text)
+        batch = response.json()
+        self.assertEqual(len(batch['jobs']), 2)
+        files = get_files(self.main.UPLOAD_DIR, self.worker.GENERATED_DIR)
+        prompts = []
+        for job in batch['jobs']:
+            await self.run_job(job['job_id'])
+            prompts.append(files.read(files.location(self.user.uid, job['job_id'], 'prompt.txt')).decode())
+        standard_prompt, surprise_prompt = prompts
+        self.assertIn('Clean studio product photograph', standard_prompt)
+        self.assertIn('Soft daylight and gentle shadows', standard_prompt)
+        self.assertIn('Product only: no people', standard_prompt)
+        self.assertNotIn('SURPRISE ME', standard_prompt)
+        for detail in ('SURPRISE ME', 'underwater editorial', 'Adult Indian Female model', '40-50',
+                       'selected skin tone Deep', 'Correct placement: finger', 'Instagram Story',
+                       'FIDELITY FIRST', 'Keep the stones easy to see.'):
+            self.assertIn(detail, surprise_prompt)
+        for guided_rule in ('Contemporary lifestyle portrait', '- Background: Luxury studio', 'Formal outfit', 'FRAMING OVERRIDE'):
+            self.assertNotIn(guided_rule, surprise_prompt)
+        reopened = (await self.client.get('/batches/' + batch['batch_id'])).json()['jobs']
+        self.assertTrue(all(job['status'] == 'mock_completed' for job in reopened))
+        self.assertEqual(reopened[1]['preferences']['wish_presets'], creative['wish_presets'])
+        self.assertEqual(reopened[1]['preferences']['creative_direction'], 'surprise')
+        self.assertEqual(reopened[1]['preferences']['notes'], 'Keep the stones easy to see.')
 
     async def test_bulk_idempotency_is_owned_and_changed_brief_is_rejected(self):
         first = await self.submit_batch()

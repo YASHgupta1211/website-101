@@ -5,6 +5,8 @@ import sqlite3
 import time
 from contextlib import closing
 
+from fastapi import HTTPException
+
 from app.supabase_backend import SupabaseAPI
 from app.database_indexes import initialize_suite_indexes
 
@@ -23,6 +25,8 @@ def initialize_suite(path):
         conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS shops_owner ON shops(owner_id)')
         initialize_suite_indexes(conn)
         conn.execute('CREATE TABLE IF NOT EXISTS welcome_claims(phone TEXT PRIMARY KEY, owner_id TEXT NOT NULL)')
+        conn.execute('''CREATE TABLE IF NOT EXISTS shop_entitlements (
+            shop_id TEXT PRIMARY KEY REFERENCES shops(id), expires_at INTEGER NOT NULL)''')
         if first:
             conn.execute("INSERT OR IGNORE INTO legacy_owners SELECT owner_id, '', owner_id, '{}', ? FROM wallets WHERE owner_id IN (SELECT owner_id FROM wallet_entries WHERE kind='welcome')", (int(time.time()),))
 
@@ -72,23 +76,53 @@ class SuiteStore:
             with closing(sqlite3.connect(self.path)) as conn, conn:
                 conn.execute(f'DELETE FROM {table} WHERE ' + ' AND '.join(key+'=?' for key in filters), tuple(filters.values()))
 
-    def onboard(self, shop, lead, phone):
+    def premium_expiry(self, shop_id):
         if self.cloud:
-            return self.api.request('POST', '/rest/v1/rpc/suite_onboard', json={'p_shop':{**shop,'data':json.dumps(shop['data'])},'p_lead':{**lead,'data':json.dumps(lead['data'])},'p_phone':phone}).json()
+            rows = self.api.rows('shop_entitlements', {'shop_id': 'eq.' + shop_id, 'select': 'expires_at'})
+            return rows[0]['expires_at'] if rows else None
+        with closing(sqlite3.connect(self.path)) as conn:
+            row = conn.execute('SELECT expires_at FROM shop_entitlements WHERE shop_id=?', (shop_id,)).fetchone()
+            return row[0] if row else None
+
+    def save_shop(self, shop, lead):
+        if self.cloud:
+            self.api.request('POST', '/rest/v1/rpc/suite_save_shop', json={
+                'p_shop': {**shop, 'data': json.dumps(shop['data'])},
+                'p_lead': {**lead, 'data': json.dumps(lead['data'])}})
+            return
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
-            claim = conn.execute('SELECT owner_id FROM welcome_claims WHERE phone=?', (phone,)).fetchone()
-            if claim and claim[0] != shop['owner_id']:
-                return {'conflict': True}
-            conn.execute('INSERT OR IGNORE INTO welcome_claims VALUES (?,?)', (phone,shop['owner_id']))
-            conn.execute('INSERT OR IGNORE INTO wallets(owner_id,balance) VALUES (?,0)', (shop['owner_id'],))
-            exists = conn.execute("SELECT 1 FROM wallet_entries WHERE owner_id=? AND kind='welcome'", (shop['owner_id'],)).fetchone()
-            if not exists:
-                conn.execute('UPDATE wallets SET balance=balance+10 WHERE owner_id=?', (shop['owner_id'],))
-                conn.execute("INSERT INTO wallet_entries(entry_id,owner_id,amount,kind) VALUES (?, ?,10,'welcome')", ('welcome:'+shop['owner_id'],shop['owner_id']))
             for table, record in (('shops',shop),('owner_leads',lead)):
                 self._put(conn,table,{**record,'data':json.dumps(record['data'])})
-        return {'conflict': False}
+
+    def update_shop(self, shop_id, owner_id, changes):
+        """Apply changes to the latest shop data, including concurrent independent edits."""
+        if self.cloud:
+            filters = {'id': 'eq.' + shop_id, 'owner_id': 'eq.' + owner_id}
+            for _ in range(3):
+                rows = self.api.rows('shops', {**filters, 'select': 'data'})
+                if not rows:
+                    break
+                original = rows[0]['data']
+                data = json.loads(original)
+                data.update(changes(data))
+                updated = self.api.request(
+                    'PATCH', '/rest/v1/shops', params={**filters, 'data': 'eq.' + original, 'select': 'id'},
+                    headers={'Prefer': 'return=representation'}, json={'data': json.dumps(data)},
+                ).json()
+                if updated:
+                    return {'id': shop_id, **data}
+        else:
+            with closing(sqlite3.connect(self.path)) as conn, conn:
+                conn.execute('BEGIN IMMEDIATE')
+                row = conn.execute('SELECT data FROM shops WHERE id=? AND owner_id=?', (shop_id, owner_id)).fetchone()
+                if row:
+                    data = json.loads(row[0])
+                    data.update(changes(data))
+                    conn.execute('UPDATE shops SET data=? WHERE id=? AND owner_id=?',
+                                 (json.dumps(data), shop_id, owner_id))
+                    return {'id': shop_id, **data}
+        raise HTTPException(409, 'The shop changed while you were saving. Please try again.')
 
     def callback(self, record):
         if self.cloud:

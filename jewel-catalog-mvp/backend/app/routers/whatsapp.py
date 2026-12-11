@@ -8,7 +8,6 @@ from uuid import uuid4
 from io import BytesIO
 from app.worker import job_queue
 from app.job_dispatch import enqueue_saved_job
-from app import worker
 from app.job_policy import PilotLimits, check_invitation
 from app.persistence import get_repository
 from app.supabase_backend import get_files
@@ -327,7 +326,7 @@ def create_mock_job(session_id: str, user: AuthUser = Depends(require_mock_user)
         "created_at": datetime.now(timezone.utc).isoformat(),
         "request_key": "whatsapp-" + session_id,
         "request_hash": hashlib.sha256(json.dumps(request_data["customer_preferences"], sort_keys=True).encode()).hexdigest(),
-        "source_ready": True, "generation_mode": "mock" if worker.MOCK_GENERATION else "real",
+        "source_ready": True, "generation_mode": "mock",
     }, PilotLimits.from_env())
     job_id = saved["job_id"]
 

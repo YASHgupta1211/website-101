@@ -1,6 +1,7 @@
 """Exercise the real HTTP handlers against a simulated Supabase REST service."""
 import json
 import os
+import re
 import time
 import secrets
 from pathlib import Path
@@ -11,12 +12,33 @@ import test_catalog_flow as local_tests
 
 
 class SupabaseFlowTests(local_tests.CatalogFlowTests):
+    async def test_shop_photo_uses_private_cloud_storage(self):
+        from app.routers.suite import key
+        self.user = self.AuthUser(uid='seller-a', email='a@example.com', email_verified=True, phone='+919999999991')
+        sid = key('shop', self.user.uid)
+        slug = 'cloud-jewels--' + sid
+        self.tables['shops'].append({'id': sid, 'shop_id': sid, 'owner_id': self.user.uid, 'created_at': 1,
+            'data': json.dumps({'name': 'Cloud Jewels', 'slug': slug, 'colour': '#516343', 'published': True})})
+        self.tables['shop_entitlements'].append({'shop_id': sid, 'expires_at': int(time.time()) + 3600})
+        owner_path = f'/suite/owner/shops/{sid}/photo'
+        public_path = f'/suite/public/{slug}/photo'
+        saved = await self.client.put(owner_path, files={'image': ('shop.png', self.image, 'image/png')})
+        self.assertEqual(saved.status_code, 204, saved.text)
+        self.assertEqual(len(self.objects), 1)
+        public = await self.client.get(public_path)
+        self.assertEqual(public.status_code, 200)
+        self.assertEqual(public.content, next(iter(self.objects.values())))
+        self.assertTrue(any(call.url.path.startswith('/storage/v1/object/authenticated/') for call in self.calls))
+        self.assertEqual((await self.client.delete(owner_path)).status_code, 204)
+        self.assertEqual((await self.client.get(public_path)).status_code, 404)
+
     async def test_catalog_order_and_removal_use_cloud_records(self):
         from app.routers.suite import key
         sid = key('shop', self.user.uid)
         slug = 'cloud-jewels--' + sid
         self.tables['shops'].append({'id': sid, 'shop_id': sid, 'owner_id': self.user.uid, 'created_at': 1,
             'data': json.dumps({'name': 'Cloud Jewels', 'slug': slug, 'colour': '#516343', 'published': True})})
+        self.tables['shop_entitlements'].append({'shop_id': sid, 'expires_at': int(time.time()) + 3600})
         for pid in ('one', 'two'):
             self.tables['products'].append({'id': pid, 'shop_id': sid, 'owner_id': self.user.uid, 'created_at': 1,
                 'data': json.dumps({'name': pid, 'category': 'Rings', 'price': None, 'published': True, 'job_id': pid, 'asset': pid})})
@@ -38,6 +60,7 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         self.tables['shops'].append({'id': sid, 'shop_id': sid, 'owner_id': self.user.uid,
             'created_at': 1, 'data': json.dumps({'name': 'Cloud Jewels', 'slug': slug,
                 'colour': '#516343', 'published': True, 'internal_note': 'never public'})})
+        self.tables['shop_entitlements'].append({'shop_id': sid, 'expires_at': int(time.time()) + 3600})
         today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat()
         saved = await self.client.put('/suite/owner/storefront', json={
             'description': 'Cloud shop details', 'rate_22k': '8500.25', 'rate_date': today})
@@ -49,15 +72,16 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         self.assertNotIn('internal_note', public.text)
         self.assertNotIn('never public', public.text)
         self.outage = True
-        # A fresh public entry may be used for its remaining 30-second window.
-        self.assertEqual((await self.client.get('/suite/public/' + slug)).status_code, 200)
+        # A warm origin cache cannot bypass the entitlement check during an outage.
+        self.assertEqual((await self.client.get('/suite/public/' + slug)).status_code, 503)
         from app.public_cache import catalog_cache
         catalog_cache.clear()
         self.assertEqual((await self.client.get('/suite/public/' + slug)).status_code, 503)
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.tables = {'jobs': [], 'users': [], 'mock_sessions': []}
+        self.tables = {'jobs': [], 'users': [], 'mock_sessions': [], 'shop_entitlements': [],
+                       'generation_dispatch': [{'id': 1, 'next_at': 0}]}
         from app.suite_store import TABLES
         self.tables.update({table: [] for table in TABLES})
         self.tables['legacy_owners'] = [{'id':uid,'shop_id':'','owner_id':uid,'data':'{}','created_at':1} for uid in ('seller-a','seller-b','phone-user')]
@@ -80,6 +104,12 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         for item in reversed(self.cloud_patches):
             item.stop()
         await super().asyncTearDown()
+
+    def seed_creations(self, records):
+        self.tables['jobs'].extend({
+            'job_id': job_id, 'owner_id': owner, 'deleted_at': deleted, 'created_at': created,
+            'status': 'completed', 'filename': 'Jewelry photo', 'image_path': '', 'preferences_json': '{}',
+        } for job_id, owner, deleted, created in records)
 
     def handle_request(self, request):
         self.calls.append(request)
@@ -113,6 +143,12 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         def match(row, key, value):
             if key == 'and':
                 return row.get('submitted_at', 0) > 0
+            if key == 'or' and table == 'jobs':
+                cursor = re.fullmatch(r'\(created_at\.lt\.(.+),and\(created_at\.eq\.(.+),job_id\.lt\.(.+)\)\)', value)
+                self.assertIsNotNone(cursor)
+                created, equal_created, job = map(json.loads, cursor.groups())
+                self.assertEqual(created, equal_created)
+                return (row['created_at'], row['job_id']) < (created, job)
             actual = row.get(key)
             if value.startswith('not.in.'):
                 return actual not in value.removeprefix('not.in.').strip('()').split(',')
@@ -158,6 +194,9 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         from app.job_policy import PilotLimits, SubmissionError, check_submission
         rows = self.tables['jobs']
         now = int(time.time())
+        if name == 'catalog_provider_claim':
+            # Shared admission is tested against actual SQL in the 008 checker.
+            return self.handle_rpc('catalog_claim', {'p_job_id': args['p_job_id'], 'p_lease_seconds': 120})
         if name == 'catalog_wallet':
             wallet = self.wallets.setdefault(args['p_owner'], {'balance': 10, 'welcome_credits': 10, 'entries': [{'amount': 10, 'kind': 'welcome', 'job_id': None, 'created_at': now}]})
             return httpx.Response(200, json=wallet)
@@ -229,6 +268,10 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
             return httpx.Response(200, json=False)
         if name == 'catalog_finish':
             row.update(status=args['p_status'], error_code=args['p_error'], lease_token=None, lease_until=0)
+        elif name == 'catalog_provider_retry':
+            row.update(status='failed' if args['p_exhausted'] else 'queued',
+                       error_code='PROVIDER_RATE_LIMIT_EXHAUSTED' if args['p_exhausted'] else 'PROVIDER_RATE_LIMIT',
+                       available_at=now+args['p_delay'], lease_token=None, lease_until=0)
         elif name == 'catalog_retry':
             row.update(status='queued', available_at=now+args['p_delay'], lease_token=None, lease_until=0)
         elif name == 'catalog_renew':
@@ -329,7 +372,12 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         from app.migrate_supabase import migrate
         from app.persistence import SQLiteRepository
         local = SQLiteRepository(self.main.DB_PATH)
-        local.save_profile('seller-a', 'Alice', 'Jewels')
+        local.save_profile('seller-a', 'Alice', 'Jewels', city='Pune', studio_role='shop_owner')
+        version = 'a' * 32
+        local.swap_profile_avatar('seller-a', version)
+        avatar = self.main.GENERATED_DIR / f'avatar-{version}.png'
+        avatar.parent.mkdir(exist_ok=True)
+        avatar.write_bytes(self.image)
         source = self.main.UPLOAD_DIR / 'migration.png'
         source.write_bytes(self.image)
         local.create_job({'job_id': 'migration-job', 'status': 'processing', 'image_path': str(source), 'owner_id': 'seller-a'})
@@ -337,6 +385,10 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
         self.assertEqual(self.tables['jobs'], [])
         migrate(self.main.DB_PATH, apply=True)
         self.assertEqual(self.tables['jobs'][0]['status'], 'failed')
+        self.assertIs(self.tables['users'][0]['name_confirmed'], True)
+        self.assertEqual(self.tables['users'][0]['city'], 'Pune')
+        self.assertEqual(self.tables['users'][0]['avatar_version'], version)
+        self.assertEqual([data for key, data in self.objects.items() if key.endswith('/avatar.png')], [self.image])
         self.assertTrue(source.exists())
         self.assertEqual(local.get_job('migration-job')['status'], 'processing')
         self.tables['users'][0]['name'] = 'Updated cloud name'
