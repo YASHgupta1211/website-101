@@ -9,11 +9,15 @@ import './styles.css'
 const container = document.getElementById('root')!
 const removeRecoveryHandlers = installErrorRecovery()
 if (import.meta.hot) import.meta.hot.dispose(removeRecoveryHandlers)
+const { pathname, search, hash } = window.location
+const path = contentPath(pathname)
+const legacyPath = pathname.replace(/\/+$/, '')
 
 if (isRecoveryPage()) {
   createRoot(container).render(<RecoveryPage />)
-} else if (contentPath(window.location.pathname)) {
-  const path = contentPath(window.location.pathname)!
+} else if (legacyPath === '/learn' || (legacyPath === '/about' && hash === '#videos')) {
+  window.location.replace('/explore/' + search + hash)
+} else if (path) {
   void import('./MarketingPages').then(({ MarketingPage }) => {
     const page = <React.StrictMode><GlobalErrorBoundary><MarketingPage path={path} /></GlobalErrorBoundary></React.StrictMode>
     if (container.dataset.prerendered === path) hydrateRoot(container, page)

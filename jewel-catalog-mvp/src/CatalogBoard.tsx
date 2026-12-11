@@ -68,7 +68,7 @@ export function CatalogBoard({ products, jobs, busy, onChoose, onEdit, onReorder
     } else if (value?.kind === 'product' && target) {
       move(value.id, products.findIndex(item => item.id === target)); return
     }
-    setNotice('Choose a finished image below. To use a new photo, generate its catalog image first.')
+    setNotice('Outside image uploads and image links are not accepted. Create your image in Jewel Studio first, then choose a finished image below.')
   }
   function hover(event: DragEvent, id: string) {
     if (!busy && (event.dataTransfer.types.includes(DRAG_TYPE) || event.dataTransfer.types.includes('Files'))) {
@@ -79,6 +79,7 @@ export function CatalogBoard({ products, jobs, busy, onChoose, onEdit, onReorder
   }
   return <section id="catalog-board" className="catalog-board" aria-labelledby="catalog-board-heading" aria-busy={busy}>
     <div className="shop-section-heading"><div><p className="eyebrow">ARRANGE YOUR SHOP</p><h2 id="catalog-board-heading" tabIndex={-1}>Your catalog, your order.</h2></div><span className="shop-piece-count">{products.length} {products.length === 1 ? 'image' : 'images'}</span></div>
+    <p className="field-help">Only your completed Jewel Studio images can be added. Outside image uploads and image links are not accepted. Adding a finished image to your catalog uses no extra credit.</p>
     <p id="catalog-drag-help" className="field-help">Drag products onto each other to rearrange them. Your order saves automatically and appears in your shop. On a phone or keyboard, use Move earlier and Move later.</p>
     <div className={`catalog-add-drop ${over === 'add' ? 'drag-over' : ''}`} onDragOver={event => hover(event, 'add')} onDragLeave={() => setOver('')} onDrop={event => drop(event)}>
       <span aria-hidden="true">＋</span><div><strong>Drop a finished image here to add it</strong><p>Or select Add to catalog below, then choose a name and category before saving.</p></div>
@@ -88,14 +89,14 @@ export function CatalogBoard({ products, jobs, busy, onChoose, onEdit, onReorder
       <CatalogThumb path={`/jobs/${job.job_id}/result`} name={job.filename} /><strong>{job.filename}</strong><button type="button" className="secondary-button" disabled={busy} onClick={() => onChoose(job)}>Add to catalog</button>
     </article>)}</div>
     {available.length > visibleJobs && <button type="button" className="text-button" onClick={() => setVisibleJobs(value => value + 12)}>Show more finished images</button>}
-    {available.length === 0 && <p className="field-help">{jobs.length ? 'All available finished images are already in your catalog.' : 'Completed generated images will appear here. Mock previews cannot be added.'} <a href="/studio">Generate an image</a></p>}
+    {available.length === 0 && <p className="field-help">{jobs.length ? 'All available finished images are already in your catalog.' : 'Finished images will appear here. Mock previews cannot be added.'} <a href="/studio">Create an image</a></p>}
     <div className="managed-products catalog-sortable-grid">{products.map((product, index) => <article key={product.id} data-product-id={product.id} className={`panel catalog-sortable-card ${dragging === product.id ? 'is-dragging' : ''} ${over === product.id ? 'drag-over' : ''}`} draggable={!busy} aria-describedby="catalog-drag-help" onDragStart={event => start(event, 'product', product.id)} onDragEnd={finish} onDragOver={event => hover(event, product.id)} onDragLeave={() => setOver('')} onDrop={event => drop(event, product.id)}>
       <div className="catalog-card-position"><span>{String(index + 1).padStart(2, '0')}</span><span aria-hidden="true">⠿ Drag to arrange</span></div>
       <CatalogThumb path={`/suite/owner/products/${product.id}/image`} name={product.name} /><h3>{product.name}</h3><p>{product.category} · {product.published ? 'Published' : 'Draft'}</p><p>{product.price === null ? 'Ask for price' : `₹${Number(product.price).toLocaleString('en-IN')}`}</p>
       <div className="catalog-move-buttons"><button type="button" className="secondary-button" aria-label={`Move ${product.name} earlier`} disabled={busy || index === 0} onClick={() => move(product.id, index - 1)}>← Move earlier</button><button type="button" className="secondary-button" aria-label={`Move ${product.name} later`} disabled={busy || index === products.length - 1} onClick={() => move(product.id, index + 1)}>Move later →</button></div>
       <div className="suite-actions"><button type="button" className="text-button" disabled={busy} onClick={() => onEdit(product)}>Edit product</button><button type="button" className="text-button" disabled={busy} onClick={() => setRemoving(product.id)}>Remove</button></div>
       <p><a className="hero-link" href={shopPreviewUrl(product.category, product.id)} target="_blank" rel="noopener noreferrer">Preview in my shop ↗</a></p>
-      {removing === product.id && <div className="catalog-remove-confirm" role="group" aria-label={`Remove ${product.name}`}><p>Remove this image from the catalog and its collections? Your generated image and credits are kept.</p><button type="button" className="secondary-button" disabled={busy} onClick={() => void onRemove(product).then(done => { if (done) { setRemoving(''); requestAnimationFrame(() => document.getElementById('catalog-board-heading')?.focus({ preventScroll: true })) } })}>Confirm removal</button><button type="button" className="text-button" disabled={busy} onClick={() => setRemoving('')}>Keep image</button></div>}
+      {removing === product.id && <div className="catalog-remove-confirm" role="group" aria-label={`Remove ${product.name}`}><p>Remove this image from the catalog and its collections? Your original result and credit history stay in your account.</p><button type="button" className="secondary-button" disabled={busy} onClick={() => void onRemove(product).then(done => { if (done) { setRemoving(''); requestAnimationFrame(() => document.getElementById('catalog-board-heading')?.focus({ preventScroll: true })) } })}>Confirm removal</button><button type="button" className="text-button" disabled={busy} onClick={() => setRemoving('')}>Keep image</button></div>}
     </article>)}</div>
     {products.length === 0 && <p className="field-help">Your catalog is empty. Add a finished image to start your collection.</p>}
   </section>

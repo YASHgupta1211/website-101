@@ -25,6 +25,41 @@ Rights/permission for public reuse must be established before public launch.
 
 `example-jewellery-upload.webp` is the user-supplied jewellery display photo;
 `example-model-result.png` is the supplied `ggg.png`. Both are copied unchanged
-and used in the illustrated workflow, with contain sizing to avoid cropping.
-The pink-sari screenshot is retained in a 160px-wide lower-page frame rather
-than enlarged as the last gallery image.
+and were used in the original walkthrough.
+
+## Homepage showcase and comparisons
+
+The homepage assets live in `src/assets/home-showcase/`. The five
+slides use the uploader’s green bridal portrait, silver payal,
+black-sari earrings, ring on a model, and silver payal worn with a green sari.
+
+| Comparison | Original | Studio result |
+| --- | --- | --- |
+| Black jhumkas | `Raw/na-black-loop-hoop-jhumka-earring-adhisha-original-imagkpxzfrn2fwqd.webp` | `WhatsApp Image 2026-12-06 at 2.20.15 PM.jpeg` |
+| Gold ring on a model | `Raw/ring.jpeg` | `jewel-studio-catalog 6.png` |
+| Bridal ring close-up | `Raw/WhatsApp Image 2026-12-01 at 5.39.18 PM.jpeg` | `Gemini_Generated_Image_jaeiyljaeiyljaei.png` |
+| Round pendant | `images.jpeg` | `jewel-studio-catalog 4.png` |
+
+The supplied jhumka original is copied as `original-black-jhumkas.webp`.
+The larger source images were resized and re-encoded for the website.
+How it works pairs `original-bridal-garden.webp`, re-encoded from
+`Raw/12-Interesting--Unique-Jewellery-Clicks-which-will-make-you-fall-in-love-with-your-jewellery-11.jpg`,
+with `bridal-garden.webp`, re-encoded from `jewel-studio-catalo.png`.
+
+The previous walkthrough image, `walkthrough-flat-lay.webp`, is an illustrative ImageGen edit of
+`example-jewellery-upload.webp`. The edit replaces the display stands and
+printed pink backdrop with a warm ivory surface. The second edit retains the
+jhumkas, choker, and long necklace worn in the sari portrait and removes the
+waist belt and side chains.
+
+> Use case precise-object-edit for Jewel Studio. Edit the supplied photograph of the ornate gold bridal jewellery set. Remove the brown display bust and side earring stands and replace the printed pink surroundings and fake flowers with one clean matte warm ivory surface. Present the same necklace set and matching earrings as a neatly arranged overhead flat lay. Keep the identifiable composition and design of the jewellery, including the peacocks, emerald centre of the choker, dotted pearls, ruby or pink settings, gold coin necklace, central ornamental piece, and matching earrings. Intent is an illustrative walkthrough upload, so make it look like a clear simple product photo in soft even daylight, no model or hands. Keep the jewellery sharp, complete, centered, with comfortable room at every edge. Do not add text, logos, props or extra pieces. A landscape 5:4 composition will fit the website card.
+
+> Use case precise-object-edit. Edit the supplied warm ivory flat-lay image for Jewel Studio. Remove the wide horizontal gold waist belt (kardhani) at the bottom and both loose double-strand chain swags curving out to the sides below the earrings. Keep only these exact pieces from the input: the short gold choker with a green central stone at top centre, the long coin-and-pink-stone necklace down the middle including its peacock ornament and attached hanging centre piece, and the two freestanding matching dome jhumka earrings, one to each side. Keep the precise existing design and colour of those pieces. Reframe the remaining pieces as a balanced, spacious, centred overhead arrangement on the same matte warm ivory surface, all fully visible. Keep shadows soft and landscape 5:4. No further pieces, accessories, props, hands or writing.
+
+## Macro shot tile
+
+`macro-necklace-set.webp` is illustrative artwork made with the built-in image
+generation tool. The tile displays the full image, including the necklace clasp
+and both earrings.
+
+> Use case: product-mockup. Photorealistic Macro sample for a jewellery photography website tile. One complete ornate Indian gold necklace with a shallow U-shaped design and two matching drop earrings arranged above it on matte charcoal velvet. Fine gold filigree and clear clustered stones, softly lit to show the setting and texture. Straight overhead landscape composition close to 1.7:1, with every part of the necklace, including both ends and its clasp, and both whole earrings inside the central 76% of the frame with generous dark margins on all four sides. Keep the design legible at thumbnail size. Deliver only the product photograph, with no text, branding, watermark, hands, or props.

@@ -24,6 +24,7 @@
     "vite": "^6.0.5"
   },
   "overrides": {
+    "websocket-driver": "^0.8.3",
     "@firebase/firestore": {
       "@grpc/grpc-js": "^1.13.6"
     }

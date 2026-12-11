@@ -2,7 +2,7 @@ export const RECOVERY_PATH = '/error'
 const STORAGE_KEY = 'jewel-studio-recovery'
 let redirecting = false
 
-const APP_PATHS = new Set(['/', '/signin', '/studio', '/wallet', '/business', '/business/catalog', '/business/customers', '/business/preview', '/admin/leads', '/privacy', '/about', '/learn'])
+const APP_PATHS = new Set(['/', '/signin', '/studio', '/studio/requests', '/wallet', '/business', '/business/details', '/business/catalog', '/business/customers', '/business/preview', '/admin/leads', '/privacy', '/refunds', '/about', '/premium', '/explore', '/learn'])
 function safePath(value: unknown): string {
   if (typeof value !== 'string' || value.length > 250) return '/'
   const normalized = value.replace(/\/+$/, '') || '/'
