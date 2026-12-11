@@ -1,5 +1,8 @@
 # Shop catalogs and customer apps
 
+The current access and rollout rules are in [Image Studio and Premium Catalog](PREMIUM_CATALOG.md).
+They supersede the original onboarding and welcome-credit rules below.
+
 ## Try the suite
 
 1. Open **My shop** (`/business`). Sign in, link Google and verify your phone on
@@ -65,8 +68,8 @@ failures. No raw phone/token-bearing SDK response is displayed or logged.
 ## Catalog images and deletion
 
 Adding a product copies its completed result into a separate private catalog
-object. The ordinary 30-day generation cleanup cannot delete this copy. Deleting
-a generation request does not unpublish its catalog item. Product metadata can
+object. Deleting a Studio creation keeps its catalog copy and publication state.
+Product metadata can
 still be edited after the original history is gone. Unpublishing an item/shop
 immediately rejects new public image/metadata requests; already downloaded files
 cannot be recalled. Catalog/account removal is an explicit operator process;

@@ -1,14 +1,13 @@
 # About, articles and product videos
 
-The public `/about/` page explains Jewel Studio's two connected workflows:
-preparing jewellery images and organising them into a customer shop catalog.
-It uses the existing ivory, olive and gold design and identifies the decorative
-artwork separately from customer results. Preview limitations remain explicit.
+The public `/about/` page tells the Jewel Studio story and explains why jewellery
+accuracy matters. Add founder and team profiles when approved details are available.
 
-`/learn/` lists three original articles:
+`/explore/` is the photography hub. The former `/learn/` index redirects there,
+and the individual guide URLs stay available:
 
 - `/learn/prepare-jewellery-photos/`
-- `/learn/from-image-to-shop-catalog/`
+- `/learn/choose-jewellery-shot-styles/`
 - `/learn/check-ai-jewellery-image-accuracy/`
 
 Edit articles in `src/content/productContent.ts` and layouts in
@@ -18,7 +17,7 @@ results, team biographies, endorsements or product capabilities.
 ## Video section
 
 The owner requested a prepared section without public video links. It currently
-shows **Walkthroughs coming soon** and links to the written workflow. It renders
+shows **Video walkthroughs are coming soon** below the articles. It renders
 no player and publishes no VideoObject structured data.
 
 When a real public product video is available, add an entry to `productVideos`

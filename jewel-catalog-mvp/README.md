@@ -17,7 +17,7 @@ status and the [setup guide](docs/AUTH_AND_DEPLOYMENT.md) for activation steps.
 ## Current flow
 
 - Sign up or sign in with Google, a passwordless email link, or a phone verification code.
-- Upload a JPG, PNG, or WebP photo up to 10 MB.
+- Upload a JPG or PNG photo up to 5 MB.
 - Choose product-only photography or a female/male adult model.
 - Choose the intended image use (product catalog, Instagram post, or WhatsApp sharing); model requests also collect age range, skin tone, and outfit.
 - Review the photo filename and preferences before submitting.
@@ -251,5 +251,11 @@ Review the whole batch before submission; each live output uses one credit and
 mock outputs are free. The durable queue continues after closing the tab.
 Completed outputs keep comparison, download and Add to my shop app.
 
-SQLite upgrades on startup. Supabase requires SQL 007 after 001-006; the live
-cloud migration remains unapplied. See [bulk-generation setup](docs/BULK_GENERATION.md).
+SQLite upgrades on startup. The user confirmed Supabase SQL 006/007 applied on
+1 December 2026. See [bulk-generation setup](docs/BULK_GENERATION.md).
+
+## Provider queue update
+
+Image generation stays asynchronous, with shared real-provider concurrency,
+request pacing and bounded retries for explicit temporary 429s. See
+[PROVIDER_QUEUE.md](docs/PROVIDER_QUEUE.md) for settings and Supabase migration 008.

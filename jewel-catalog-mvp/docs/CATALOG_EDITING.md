@@ -58,3 +58,17 @@ back the order. Cancel/confirm removal, private result access, unchanged credits
 phone-width layout and actual Enter-key reordering also passed. Local screenshots
 were captured. Touchscreen dragging itself is not verified; the move/add buttons
 provide the phone interaction.
+
+## Generated images only
+
+Catalog entries must reference an owned, completed Jewel Studio generation.
+Direct file uploads, outside image URLs and client-supplied storage paths/assets
+are not accepted. Product create/edit endpoints accept JSON metadata only;
+multipart uploads receive a clear HTTP 415 response. Adding a completed image
+to the catalog uses no extra credit. Public sharing requires active
+[Premium Catalog access](PREMIUM_CATALOG.md).
+
+Verified on 1 December 2026: all 23 business-suite tests and the frontend build
+passed, including rejection of external URLs, forged storage fields and direct
+multipart uploads with no balance or catalog changes. UI screenshots were not
+recaptured; browser automation remains unavailable in this session.

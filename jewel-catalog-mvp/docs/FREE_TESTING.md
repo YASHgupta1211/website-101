@@ -1,15 +1,20 @@
-# Free phone-verification testing
+# Free Image Studio testing
 
-Open **http://localhost:5174/business** while the demo launcher is running.
+Open **http://localhost:5174/** and choose **Try Image Studio**.
 
-1. Choose **Continue with Google**. The local emulator popup lets you create a
-   fictional Google user, such as `shop@example.invalid`; it is not a real Google
-   sign-in. If a real Google page opens, close it and check that you used port 5174.
-2. In My shop, use fictional phone **+16505550123** and agree to the test SMS step.
-3. Click **Send code**. No SMS is sent: the six-digit code appears on the page.
-4. Enter that displayed code and click **Verify phone**.
-5. Save your shop details to receive **10 demo credits**. The default launcher
-   uses mock images, which do not spend credits or call the image API.
+1. Use fictional phone **+16505550123**. Choose **Send verification code**.
+   The emulator displays a new six-digit code on the page without sending SMS.
+2. Enter that code. On the Studio verification screen, use the prefilled
+   fictional email or enter another one, then click **Verify email**.
+3. Claim the welcome credits in Studio or Wallet. Submit a photo and confirm the
+   styling choices. The request finishes as a mock preview without making an image
+   or spending a credit.
+
+You can also sign in by test email link first, then link the fictional phone.
+The homepage leads with Image Studio. The Plans section and Premium Catalog
+navigation let you explore the separate catalog subscription and private setup.
+After creating a private test shop, its catalog offers a labelled sample image
+so you can try adding a product in mock mode.
 
 The normal website at port 5173 is unchanged. Real phone ownership is not verified
 by a demo code. Never use demo OTPs to admit customers to the production service.
@@ -21,6 +26,9 @@ From `jewel-catalog-mvp/`, run:
 ```powershell
 npm.cmd run dev:free
 ```
+
+For a mock-only walkthrough that skips sign-in, run
+`npm.cmd run dev:free -- --guest`.
 
 This needs installed frontend dependencies, the backend `.venv`, Node, Python and
 the official global Firebase CLI (`npm install -g firebase-tools`). Keep the
@@ -68,8 +76,6 @@ closed. Production phone verification still requires actual provider setup.
 
 ## Verified
 
-Local integration checks confirmed: a Google-only demo owner cannot claim credits;
-the emulator generates a readable OTP without SMS; linking keeps the UID; verified
-shop setup grants 10 demo credits; generation stays mock/free; and the normal
-frontend configuration is unaffected. Three additional auth tests check anonymous
-demo credentials and reject emulation for real projects/production.
+Local auth tests check anonymous demo credentials and reject emulation for real
+projects and production. The Image Studio API requires both verified contacts
+for a new welcome claim and uses mock generation by default.

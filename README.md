@@ -2,7 +2,7 @@
 
 A jewelry catalog-image studio built with React, TypeScript, and FastAPI. Sellers upload a product photo, answer guided styling questions, and request a new image using their original photo, preset instructions, and preferences.
 
-The website includes image generation, private credits, owner-managed catalogs and shop-specific customer web apps. WhatsApp conversation handling remains a development mock.
+The phase-one website focuses on image generation and credits. Premium Catalog remains available to the team for private development. See the [phase-one deployment and operations guide](jewel-catalog-mvp/docs/PHASE_ONE_LAUNCH.md) for the release gates, Razorpay settings, support and rollout.
 
 **Default generation mode:** mock. Real generation must be deliberately enabled with provider credentials; mock requests save a prompt without creating an image. Styling examples are labelled separately from customer results.
 
@@ -30,7 +30,7 @@ for owner onboarding, sharing catalogs, customer leads and deployment requiremen
 - Job progress, explicit mock completion, readable errors, and connection recovery.
 - Original/result comparison and PNG downloads for completed real generations.
 - Google, passwordless email-link, and phone-code signup/sign-in through Firebase.
-- The latest 12 account-owned requests, with status recovery across devices.
+- Paginated account-owned creation history, with image previews and status recovery across devices.
 - A responsive ivory, olive, and gold studio interface with custom icons and editorial artwork.
 - Public About Us, three practical product guides and a prepared product-video section, with prerendered HTML and page-specific search metadata.
 - WhatsApp webhook verification, signature validation, and a guided mock conversation.
@@ -120,8 +120,9 @@ Render Free for FastAPI, Firebase sign-in, and private Supabase data/storage.
 cloud setup, deployment commands, public checks, and costs. Apply SQL migration
 002 before running the updated cloud backend. Default quotas and idempotency
 prevent repeated submissions; persisted leases recover interrupted mock work.
-Private photos can be deleted from the dashboard and new requests have retention
-cleanup. Public deployment and real-provider verification remain pending.
+Signed-in Studio creations stay saved until users delete them. Private-file
+cleanup processes deletions while the service runs. Public deployment and
+real-provider verification remain pending.
 
 ## Cloud data storage
 
@@ -289,5 +290,12 @@ Review the whole batch before submission; each live output uses one credit and
 mock outputs are free. The durable queue continues after closing the tab.
 Completed outputs keep comparison, download and Add to my shop app.
 
-SQLite upgrades on startup. Supabase requires SQL 007 after 001-006; the live
-cloud migration remains unapplied. See [bulk-generation setup](jewel-catalog-mvp/docs/BULK_GENERATION.md).
+SQLite upgrades on startup. The user confirmed Supabase SQL 006/007 applied on
+1 December 2026. See [bulk-generation setup](jewel-catalog-mvp/docs/BULK_GENERATION.md).
+
+## Provider queue update
+
+Real image generation now supports shared database pacing and delayed retries for
+temporary provider rate limits. Supabase needs migration **008** after 001-007;
+mock mode remains the default. See
+[provider queue setup](jewel-catalog-mvp/docs/PROVIDER_QUEUE.md).

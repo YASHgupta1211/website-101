@@ -2,6 +2,26 @@
 
 ## Updated owner eligibility
 
+Eligible users receive two credits on first verified sign-in with Google or
+an email link. They receive three more after saving their full name, city,
+and how they use Jewel Studio, and verifying their phone number. A business
+name is required for uses other than personal. These requirements determine
+profile completion. Profile pictures are optional.
+
+Apply `016_profile_welcome_credits.sql` after 015 and
+`017_complete_profile_welcome_credits.sql` after 016 before deploying the matching
+backend and frontend. SQLite uses the new policy with its existing schema. Both
+stores preserve balances and ledger history. Existing staged awards, including
+the retired phone reward, count toward the new milestone totals even after they
+are spent. Earlier lump-sum welcome grants already cover both milestones.
+Keep `STUDIO_PHONE_VERIFICATION_ENABLED=0` until Firebase SMS billing and delivery
+have been tested. Pilot users can use Image Studio with verified email alone.
+
+### Earlier releases
+
+Migration 009 moves the welcome grant to Image Studio and Wallet for users with
+verified email and phone. [Current rules and rollout](PREMIUM_CATALOG.md).
+
 The [business suite](BUSINESS_SUITE.md) and migration 005 replace automatic
 wallet-view grants: new balances start at zero, and linked Google + verified
 phone + shop onboarding grants 10 once per eligible account/phone. Existing
