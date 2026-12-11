@@ -5,6 +5,7 @@ import { renderToString } from 'react-dom/server'
 import { createServer, loadEnv } from 'vite'
 
 const root = process.cwd()
+const outputDir = path.resolve(root, process.env.JEWEL_BUILD_OUTPUT_DIR || 'dist')
 const env = { ...loadEnv('production', root, 'VITE_'), ...process.env }
 const server = await createServer({ mode: 'production', server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]))
@@ -18,7 +19,7 @@ try {
     if (!/^[a-z0-9-]+$/.test(video.slug) || !/^[A-Za-z0-9_-]{11}$/.test(video.youtubeId) || !video.title || !video.description || thumbnail.protocol !== 'https:' || !/^\d{4}-\d{2}-\d{2}T/.test(video.uploadDate) || Number.isNaN(Date.parse(video.uploadDate)) || !video.transcript.length) throw new Error('Product videos need a valid slug, YouTube ID, HTTPS thumbnail, accurate ISO upload timestamp and transcript.')
   }
   if (new Set(contentPaths).size !== contentPaths.length) throw new Error('Duplicate public content routes.')
-  const template = await readFile(path.join(root, 'dist/index.html'), 'utf8')
+  const template = await readFile(path.join(outputDir, 'index.html'), 'utf8')
   for (const route of contentPaths) {
     const meta = contentMetadata(route, origin)
     const tags = [
@@ -36,13 +37,18 @@ try {
     const html = template.replace(/<title>[\s\S]*?<\/title>/, '').replace(/<meta\s+name="description"[^>]*>/, '')
       .replace('</head>', tags + '\n  </head>')
       .replace('<div id="root"></div>', `<div id="root" data-prerendered="${route}">${renderToString(createElement(MarketingPage, { path: route }))}</div>`)
-    const directory = path.join(root, 'dist', route)
+    const directory = path.join(outputDir, route)
     await mkdir(directory, { recursive: true })
     await writeFile(path.join(directory, 'index.html'), html)
   }
+  const legacyDirectory = path.join(outputDir, 'learn')
+  await mkdir(legacyDirectory, { recursive: true })
+  await writeFile(path.join(legacyDirectory, 'index.html'), template
+    .replace('</head>', '<meta name="robots" content="noindex" /></head>')
+    .replace('<div id="root"></div>', '<div id="root"><a href="/explore/">Explore jewellery photography</a></div>'))
   const robots = ['User-agent: *', 'Allow: /', ...['/studio', '/wallet', '/business', '/signin', '/admin', '/error'].map(route => 'Disallow: ' + route), ...(origin ? ['Sitemap: ' + origin + '/sitemap.xml'] : [])].join('\n') + '\n'
-  await writeFile(path.join(root, 'dist/robots.txt'), robots)
-  if (origin) await writeFile(path.join(root, 'dist/sitemap.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ['/', ...contentPaths].map(route => `<url><loc>${escape(origin + route)}</loc></url>`).join('') + '</urlset>\n')
+  await writeFile(path.join(outputDir, 'robots.txt'), robots)
+  if (origin) await writeFile(path.join(outputDir, 'sitemap.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ['/', ...contentPaths].map(route => `<url><loc>${escape(origin + route)}</loc></url>`).join('') + '</urlset>\n')
   console.log(`Prerendered ${contentPaths.length} public content pages. ${origin ? 'Canonical URLs and sitemap generated.' : 'Set VITE_SITE_URL for canonical URLs and sitemap; no hostname was invented.'}`)
 } finally {
   await server.close()
