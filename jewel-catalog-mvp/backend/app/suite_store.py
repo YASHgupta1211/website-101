@@ -13,6 +13,17 @@ from app.database_indexes import initialize_suite_indexes
 TABLES = ('shops', 'products', 'collections', 'shop_customers', 'favourites', 'callbacks', 'owner_leads', 'legacy_owners')
 
 
+def premium_subscription_mode():
+    """'off' keeps manual shop entitlements only; 'mock' grants free local test subscriptions.
+
+    Mock never applies in production or with cloud storage, even if misconfigured.
+    """
+    mode = os.getenv('PREMIUM_SUBSCRIPTION_MODE', 'off').strip().lower()
+    if mode == 'mock' and (os.getenv('APP_ENV') == 'production' or os.getenv('DATA_BACKEND', 'sqlite') != 'sqlite'):
+        return 'off'
+    return mode if mode in ('off', 'mock') else 'off'
+
+
 def initialize_suite(path):
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
@@ -27,6 +38,9 @@ def initialize_suite(path):
         conn.execute('CREATE TABLE IF NOT EXISTS welcome_claims(phone TEXT PRIMARY KEY, owner_id TEXT NOT NULL)')
         conn.execute('''CREATE TABLE IF NOT EXISTS shop_entitlements (
             shop_id TEXT PRIMARY KEY REFERENCES shops(id), expires_at INTEGER NOT NULL)''')
+        # Account-level Premium: an owner can subscribe before creating a shop.
+        conn.execute('''CREATE TABLE IF NOT EXISTS owner_subscriptions (
+            owner_id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, source TEXT NOT NULL)''')
         if first:
             conn.execute("INSERT OR IGNORE INTO legacy_owners SELECT owner_id, '', owner_id, '{}', ? FROM wallets WHERE owner_id IN (SELECT owner_id FROM wallet_entries WHERE kind='welcome')", (int(time.time()),))
 
@@ -76,13 +90,42 @@ class SuiteStore:
             with closing(sqlite3.connect(self.path)) as conn, conn:
                 conn.execute(f'DELETE FROM {table} WHERE ' + ' AND '.join(key+'=?' for key in filters), tuple(filters.values()))
 
-    def premium_expiry(self, shop_id):
+    def premium_expiry(self, shop_id, owner_id=None):
         if self.cloud:
             rows = self.api.rows('shop_entitlements', {'shop_id': 'eq.' + shop_id, 'select': 'expires_at'})
+            shop_expiry = rows[0]['expires_at'] if rows else None
+        else:
+            with closing(sqlite3.connect(self.path)) as conn:
+                row = conn.execute('SELECT expires_at FROM shop_entitlements WHERE shop_id=?', (shop_id,)).fetchone()
+                shop_expiry = row[0] if row else None
+        expiries = [value for value in (shop_expiry, self.subscription_expiry(owner_id) if owner_id else None) if value]
+        return max(expiries) if expiries else None
+
+    def subscription_expiry(self, owner_id):
+        # Off mode reads nothing, so deployments without SQL 018 are unaffected.
+        if premium_subscription_mode() == 'off':
+            return None
+        if self.cloud:
+            rows = self.api.rows('owner_subscriptions', {'owner_id': 'eq.' + owner_id, 'select': 'expires_at'})
             return rows[0]['expires_at'] if rows else None
         with closing(sqlite3.connect(self.path)) as conn:
-            row = conn.execute('SELECT expires_at FROM shop_entitlements WHERE shop_id=?', (shop_id,)).fetchone()
+            row = conn.execute('SELECT expires_at FROM owner_subscriptions WHERE owner_id=?', (owner_id,)).fetchone()
             return row[0] if row else None
+
+    def start_test_subscription(self, owner_id, days=30):
+        """Free local test subscription; idempotent while active. Never cloud or production."""
+        if premium_subscription_mode() != 'mock' or self.cloud:
+            raise HTTPException(404, 'Premium subscriptions are not available yet.')
+        now = int(time.time())
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('SELECT expires_at FROM owner_subscriptions WHERE owner_id=?', (owner_id,)).fetchone()
+            if row and row[0] > now:
+                return row[0]
+            expires = now + days * 86400
+            conn.execute('''INSERT INTO owner_subscriptions(owner_id, expires_at, source) VALUES (?,?,'mock')
+                ON CONFLICT(owner_id) DO UPDATE SET expires_at=excluded.expires_at, source=excluded.source''', (owner_id, expires))
+            return expires
 
     def save_shop(self, shop, lead):
         if self.cloud:

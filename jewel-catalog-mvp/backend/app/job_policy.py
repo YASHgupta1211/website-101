@@ -105,6 +105,11 @@ def validate_deployment():
         raise ValueError('The email-only pilot requires an invite list and disabled checkout.')
     limits = PilotLimits.from_env()
     generation_upload_concurrency()
+    subscription = os.getenv('PREMIUM_SUBSCRIPTION_MODE', 'off').strip().lower()
+    if subscription not in ('off', 'mock'):
+        raise ValueError('PREMIUM_SUBSCRIPTION_MODE must be off or mock.')
+    if subscription == 'mock' and (os.getenv('APP_ENV') == 'production' or os.getenv('DATA_BACKEND', 'sqlite') != 'sqlite'):
+        raise ValueError('Mock Premium subscriptions are only for local SQLite testing.')
     if os.getenv('APP_ENV') != 'production':
         return
     if os.getenv('DATA_BACKEND') != 'supabase':

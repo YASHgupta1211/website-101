@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.auth import AuthUser, local_mock_preview, require_user, require_verified_user
 from app.job_policy import email_only_pilot, invited_uids
 from app.persistence import get_repository
-from app.suite_store import SuiteStore
+from app.suite_store import SuiteStore, premium_subscription_mode
 from app.supabase_backend import get_files
 from app.public_cache import icon_cache, public_cached_bytes, catalog_cache_key, public_catalog_response
 from app.services.uploads import normalize_shop_photo
@@ -95,7 +95,12 @@ def require_studio_access(user: AuthUser = Depends(require_verified_user)):
 
 
 def active_premium_until(shop):
-    expiry = store().premium_expiry(shop['id'])
+    expiry = store().premium_expiry(shop['id'], shop['owner_id'])
+    return expiry if expiry and expiry > time.time() else None
+
+
+def active_subscription_until(uid):
+    expiry = store().subscription_expiry(uid)
     return expiry if expiry and expiry > time.time() else None
 
 
@@ -266,7 +271,9 @@ def account(user: AuthUser = Depends(require_user)):
         user.demo or user.local_guest or (user.email_verified and user.email) or (verified and (shops or legacy)))
     return {'shop': flat(shops[0]) if shops and can_use_catalog else None,
             'catalog_access': can_use_catalog,
-            'premium_expires_at': store().premium_expiry(shops[0]['id']) if shops and can_use_catalog and public_catalog_enabled() else None,
+            'premium_expires_at': store().premium_expiry(shops[0]['id'], user.uid) if shops and can_use_catalog and public_catalog_enabled() else None,
+            'premium_mode': premium_subscription_mode(),
+            'subscription_until': active_subscription_until(user.uid) if can_use_catalog else None,
             'studio_access': studio_access,
             'legacy_owner': legacy, 'admin': user.uid in {uid.strip() for uid in os.getenv('ADMIN_UIDS', '').split(',') if uid.strip()}}
 
@@ -295,6 +302,8 @@ def onboard(body: ShopBody, user: AuthUser = Depends(require_verified_user)):
     if not body.lead_consent:
         raise HTTPException(422, 'Please agree to store your shop contact details.')
     old = store().rows('shops', owner_id=user.uid)
+    if not old and premium_subscription_mode() != 'off' and not active_subscription_until(user.uid):
+        raise HTTPException(403, 'Start your Premium subscription before setting up a shop.')
     if body.published and (not old or not old[0]['data']['published']):
         require_premium(old[0] if old else None)
     sid = key('shop', user.uid)
@@ -702,6 +711,27 @@ def request_callback(slug: str, pid: str, body: CallbackBody, user: AuthUser = D
     if saved and saved[0]['data']['product_id'] != pid:
         raise HTTPException(409, 'This request reference was used for another item.')
     return {'requested':True}
+
+
+def subscription_state(user):
+    price = os.getenv('PREMIUM_MONTHLY_PRICE', '').strip()
+    return {'mode': premium_subscription_mode(), 'active_until': active_subscription_until(user.uid),
+            'plan': {'name': 'Premium Catalog', 'period_days': 30, 'currency': 'INR',
+                     'price': int(price) if price.isdecimal() else None}}
+
+
+@router.get('/subscription')
+def subscription(user: AuthUser = Depends(require_verified_user)):
+    return subscription_state(user)
+
+
+@router.post('/subscription/mock')
+def start_mock_subscription(user: AuthUser = Depends(require_verified_user)):
+    # Test mode only: SuiteStore refuses unless mock mode, local SQLite and not production.
+    if user.demo or user.local_guest:
+        raise HTTPException(403, 'Sign in to a regular account to start Premium.')
+    store().start_test_subscription(user.uid)
+    return subscription_state(user)
 
 
 @router.get('/admin/leads')

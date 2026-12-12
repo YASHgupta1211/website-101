@@ -80,7 +80,7 @@ def main():
     config.write_text(json.dumps({'emulators': {'auth': {'host': '127.0.0.1', 'port': 9099}, 'ui': {'enabled': False}, 'singleProjectMode': True}}), encoding='utf-8')
     common = {**os.environ, 'APP_ENV': 'development', 'PUBLIC_DEMO_MODE': '0', 'FIREBASE_PROJECT_ID': PROJECT,
               'FIREBASE_AUTH_EMULATOR_HOST': '127.0.0.1:9099', 'DATA_BACKEND': 'sqlite',
-              'GENERATION_MODE': 'mock', 'LOCAL_TEST_GUEST': '1' if args.guest else '0', 'LOCAL_TEST_SAMPLE': '0' if args.real_images else '1', 'JOB_EXECUTOR': 'inline',
+              'GENERATION_MODE': 'mock', 'PREMIUM_SUBSCRIPTION_MODE': 'mock', 'LOCAL_TEST_GUEST': '1' if args.guest else '0', 'LOCAL_TEST_SAMPLE': '0' if args.real_images else '1', 'JOB_EXECUTOR': 'inline',
               'CELERY_BROKER_URL': '', 'REDIS_CACHE_URL': '',
               'OPENAI_API_KEY': '', 'SUPABASE_URL': '',
               'SUPABASE_SECRET_KEY': '', 'GOOGLE_APPLICATION_CREDENTIALS': '',
