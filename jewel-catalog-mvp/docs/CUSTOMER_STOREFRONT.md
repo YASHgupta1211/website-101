@@ -12,9 +12,28 @@ in. Mock generation still produces no image and cannot be published as a product
 - The hamburger menu lists the owner's categories and piece counts. Category
   cards link to `/shop/{slug}/?category=...#catalog`, including custom names such
   as `Rings & bands`. Only published products contribute images or categories.
-- Category pages show matching images, search, favourites and product links.
-  Existing collection links, detail pages, phone verification, consent and callback
-  behavior remain available.
+- Category pages show a tile grid (two columns on phones, 3:4 images) with
+  category, name, price, a heart toggle, search and sticky scrollable category
+  chips. Existing collection links remain available.
+- Favourites work without sign-in. Tapping a heart saves immediately in
+  `localStorage` under `jewel-favourites:{slug}`, holding product IDs only (no
+  names, numbers or tokens); blocked storage keeps them for the visit. IDs no
+  longer published are ignored. The header heart shows the count and opens
+  `?view=favourites`.
+- Signing in stays optional: "Save favourites to your account" runs the existing
+  phone verification, name and consent flow, then uploads device favourites and
+  keeps the union with the account list. While signed in, hearts also call
+  PUT/DELETE `/suite/customer/{slug}/favourites/{pid}`. A failed upload keeps the
+  local favourite and offers Sync again; a failed removal restores the heart.
+- Product pages show the full image, price and a bottom action bar on phones:
+  Enquire on WhatsApp (a `wa.me` link to the shop's public `contact_phone`,
+  prefilled with shop, product, price and link; hidden without a number), the
+  heart, and Share (Web Share, then clipboard copy, then a selectable link).
+  Callbacks still require verified phone and consent. Nothing is sent
+  automatically; WhatsApp messages come from the customer's own app.
+- Owner preview disables hearts, WhatsApp and share and never writes storage.
+  Shared links show the generic page preview; per-product link previews are not
+  implemented.
 - The landing page shows 22K and/or 24K gold rates in INR per gram, as entered
   by that shop. A missing purity stays hidden. Missing rates invite customers to
   ask the shop. A past date displays the date and a not-updated-today message.

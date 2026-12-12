@@ -54,6 +54,39 @@ public HTTPS web and API origins, and the shop's published flag. Scan the new QR
 on a phone using a different network. Renew an expired pilot shop and confirm
 it opens from the same link.
 
+## Owner journey
+
+The Premium landing page and the in-app step bar share one list of six steps
+(`src/premiumJourney.ts`): Start Premium, Add your shop details, Add your
+photos, Check your shop, Make it live, Share it. `ShopJourney` shows the steps
+on the subscribe, shop details, My shop and Photos pages. My shop shows one
+"What to do now" card with a single main button for the owner's next step. On
+phones the shop menu collapses behind a "Shop menu" (☰) button. Owner-facing
+text avoids technical words such as storefront, publish, draft and collection
+(it says shop page, make live, hidden and group instead).
+
+## Premium subscription (test mode only)
+
+The Premium page's "Subscribe to Premium" button opens `/business/subscribe`.
+`PREMIUM_SUBSCRIPTION_MODE` controls what happens there:
+
+- `off` (default, and the production setting): the page says subscriptions open
+  soon. Shop setup and Premium work as before, through manual
+  `shop_entitlements` grants.
+- `mock` (the `scripts/free_test.py` default): a new owner must start a free
+  30-day test subscription before they can set up a shop. After starting it,
+  the owner lands on shop setup and can publish without a manual grant. No
+  payment is taken. The backend switches mock to `off` when
+  `APP_ENV=production` or `DATA_BACKEND` is not `sqlite`, and
+  `validate_deployment` refuses to start with that combination.
+
+Premium for a shop lasts until the later of its `shop_entitlements` row and its
+owner's `owner_subscriptions` row. Shops created before a subscription was
+required stay accessible. Migration 018 adds `owner_subscriptions` (private,
+service role only). In `off` mode nothing reads it, so SQL 018 can be applied
+before real payments exist. Real paid subscriptions (Razorpay and webhooks) are
+not built.
+
 The local backend suite and isolated PostgreSQL migration checker cover welcome
 claims, prior balances, private drafts, and entitlement expiry and renewal.
 The frontend build and prerender checks cover the updated routes and content.

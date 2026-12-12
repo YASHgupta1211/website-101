@@ -21,7 +21,11 @@ export type Wallet = { balance: number; welcome_credits: number; welcome_claimed
 export type ShopDetails = { description: string; address: string; opening_hours: string; contact_phone: string }
 export type GoldRates = { rate_22k: string | null; rate_24k: string | null; date: string; updated_at: number }
 export type Shop = { id: string; name: string; slug: string; colour: string; published: boolean; details?: Partial<ShopDetails>; gold_rates?: GoldRates | null }
-export type Account = { shop: Shop | null; studio_access: boolean; catalog_access: boolean; legacy_owner: boolean; admin: boolean; premium_expires_at: number | null }
+export type Account = { shop: Shop | null; studio_access: boolean; catalog_access: boolean; legacy_owner: boolean; admin: boolean; premium_expires_at: number | null
+  premium_mode?: 'off' | 'mock'; subscription_until?: number | null }
+export function needsSubscription(account: Account | null) {
+  return Boolean(account && account.premium_mode && account.premium_mode !== 'off' && !((account.subscription_until ?? 0) > Date.now() / 1000))
+}
 export function hasPremium(account: Account | null) {
   return (account?.premium_expires_at ?? 0) > Date.now() / 1000
 }

@@ -34,6 +34,9 @@ in to the existing account rather than automatic merging. New owner onboarding
 requires linked Google, verified email and phone, and recorded contact consent.
 Owner and phone claims make the welcome award idempotent across retries/accounts.
 An account may also shop as a customer without receiving another image bonus.
+Customers save favourites on their device without signing in; verified phone and
+consent are needed only to sync favourites to an account or request a callback
+(see `CUSTOMER_STOREFRONT.md`).
 
 SQL 005 replaces wallet-view grants with zero-balance wallet creation plus an
 atomic owner-onboarding grant. Previously awarded wallets are recorded as legacy
