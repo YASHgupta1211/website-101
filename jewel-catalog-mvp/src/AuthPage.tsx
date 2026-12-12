@@ -6,6 +6,7 @@ import {
   signInWithPopup, signInWithCustomToken, EmailAuthProvider, linkWithCredential,
   parseActionCodeURL, type ConfirmationResult,
 } from 'firebase/auth'
+import { PhoneNumberInput } from './PhoneNumberInput'
 import { configuredAuth, authEmulatorMode, emulatorEmailLink, emulatorPhoneCode, pilotEmailOnly, sharedDemoMode, studioOnlyPreview, TEST_EMAIL, TEST_PHONE } from './firebase'
 import { API_URL } from './api'
 import { useAuth } from './AuthContext'
@@ -25,7 +26,7 @@ function authMessage(error: unknown): string {
       'auth/expired-action-code': 'This sign-in link has expired. Request a new link.',
       'auth/invalid-verification-code': 'That code is incorrect. Check the SMS and try again.',
       'auth/code-expired': 'This code has expired. Request a new one.',
-      'auth/invalid-phone-number': 'Enter your phone number with its country code, such as +919876543210.',
+      'auth/invalid-phone-number': 'Check your mobile number. Choose the country code, then enter the number, for example 98765 43210.',
       'auth/too-many-requests': 'Too many attempts. Please wait before trying again.',
       'auth/quota-exceeded': 'Phone verification is temporarily unavailable. Try Google or email sign-in.',
       'auth/network-request-failed': 'Connection lost. Check your connection and try again.',
@@ -124,7 +125,7 @@ export function AuthPage() {
 
   function phoneSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) { setError('Enter a phone number with its country code, such as +919876543210.'); return }
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) { setError('Choose your country code and enter your mobile number, for example 98765 43210.'); return }
     if (!authEmulatorMode && !consent) { setError('Agree to receive the verification SMS before continuing.'); return }
     if (!confirmation && cooldown > 0) return
     void action(async () => {
@@ -200,7 +201,7 @@ export function AuthPage() {
               {emailLink && <button type="button" className="text-button" disabled={busy} onClick={requestNewLink}>Request a new link</button>}
               {testLink && !emailLink && <a className="hero-link" href={testLink}>Open test email link</a>}
             </form> : <form className="auth-form" onSubmit={phoneSubmit}>
-              <label>Phone number<input required type="tel" autoComplete="tel" value={phone} placeholder="+919876543210" disabled={busy || !!confirmation} onChange={event => setPhone(event.target.value.replace(/[\s()-]/g, ''))} /></label>
+              <PhoneNumberInput value={phone} onChange={setPhone} required disabled={busy || !!confirmation} />
               {confirmation ? <><label>Verification code<input required autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} disabled={busy} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} /></label><button className="primary-button" disabled={busy}>{busy ? 'Verifying...' : 'Verify & sign in'}</button><button type="button" className="text-button" disabled={busy || cooldown > 0} onClick={() => { setConfirmation(null); setCode(''); setNotice('Request a new code below.') }}>{cooldown > 0 ? `New code available in ${cooldown}s` : 'Request a new code or change number'}</button></>
                 : <>{!authEmulatorMode && <label className="sms-consent"><input required type="checkbox" checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)} /><span>I agree to receive a sign-in code by SMS. My number is sent to Google for sign-in and abuse prevention. Message rates may apply.</span></label>}<button className="primary-button" disabled={busy || cooldown > 0}>{busy ? 'Sending code...' : cooldown > 0 ? `Send again in ${cooldown}s` : 'Send verification code'}</button></>}
             </form>}

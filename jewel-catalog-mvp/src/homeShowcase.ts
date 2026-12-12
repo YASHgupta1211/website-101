@@ -15,6 +15,11 @@ import originalOrnateRing from './assets/home-showcase/original-ornate-ring.jpg'
 import ornateRing from './assets/home-showcase/showcase-5.webp'
 import originalRoundPendant from './assets/home-showcase/original-round-pendant.webp'
 import wornRoundPendant from './assets/home-showcase/worn-round-pendant.webp'
+import studioRing from './assets/home-showcase/studio-ring.webp'
+import payalIvory from './assets/home-showcase/showcase-1.webp'
+import payalLehenga from './assets/home-showcase/showcase-2.webp'
+import pendantPlum from './assets/home-showcase/showcase-7.webp'
+import pendantTeal from './assets/home-showcase/showcase-8.webp'
 
 export { bridalGarden, studioSari }
 
@@ -26,25 +31,48 @@ export const showcasePhotos = [
   { src: gardenPayal, preview: gardenPayalPreview, alt: 'Silver payal worn with a green sari in a courtyard', position: 'center 68%' },
 ]
 
+// Each pair is the seller's own photo and the image Jewel Studio made from it.
 export const photoComparisons = [
   {
-    title: 'Black jhumkas with a sari',
+    title: 'Black jhumkas', look: 'Worn with a black sari',
     original: originalBlackJhumkas, originalAlt: 'A pair of black hoop jhumkas held by hand',
     result: eveningEarrings, resultAlt: 'The black hoop jhumkas worn with a black sari',
   },
   {
-    title: 'Gold ring on a model',
-    original: originalRing, originalAlt: 'Gold ring with a rectangular stone setting held between two fingers',
-    result: mensRing, resultAlt: 'The rectangular gold ring worn by a model in a dark shirt',
+    title: 'Necklace set', look: 'Worn with a silk sari in the studio',
+    original: '/images/example-jewellery-upload.webp', originalAlt: 'Long gold necklace set with red and green stones on a display stand',
+    result: studioSari, resultAlt: 'The necklace set worn by a model in a beige silk sari',
   },
   {
-    title: 'Bridal ring close-up',
+    title: 'Bridal ring', look: 'Close-up with mehndi',
     original: originalOrnateRing, originalAlt: 'Ornate gold ring with red stones photographed on a hand', originalPosition: 'center 70%',
-    result: ornateRing, resultAlt: 'The ornate gold ring worn with mehndi and a burgundy outfit', resultPosition: 'center',
+    result: ornateRing, resultAlt: 'The ornate gold ring worn with mehndi and a burgundy outfit',
   },
   {
-    title: 'A pendant styled with a sari',
+    title: 'Gold ring', look: 'Plain background for your listing',
+    original: originalRing, originalAlt: 'Gold ring with a rectangular stone setting held between two fingers',
+    result: studioRing, resultAlt: 'The rectangular gold ring on a plain ivory background',
+  },
+  {
+    title: 'Gold ring', look: 'Worn by a model',
+    original: originalRing, originalAlt: 'Gold ring with a rectangular stone setting held between two fingers',
+    result: mensRing, resultAlt: 'The rectangular gold ring worn by a model in a dark shirt', resultPosition: 'center 66%',
+  },
+  {
+    title: 'Round pendant', look: 'Styled with a sari',
     original: originalRoundPendant, originalAlt: 'Round gold pendant in a hand against green leaves',
     result: wornRoundPendant, resultAlt: 'The round gold pendant worn with a sari',
   },
+]
+
+// Different looks made in Jewel Studio for the same piece.
+export const payalLooks = [
+  { src: payalIvory, alt: 'Silver payal laid flat on ivory fabric', label: 'Plain background', note: 'Clean and simple for product listings.' },
+  { src: payalLehenga, alt: 'Silver payal worn with a red bridal lehenga', label: 'Bridal look', note: 'Worn with a red lehenga on a carpet.', position: 'center 70%' },
+  { src: gardenPayal, alt: 'Silver payal worn with a green sari in a courtyard', label: 'Outdoor courtyard', note: 'Daylight and a festive setting.', position: 'center 68%' },
+]
+
+export const pendantColours = [
+  { src: pendantPlum, alt: 'Gold Ganesha pendant worn with a plum silk blouse' },
+  { src: pendantTeal, alt: 'Gold heart pendant worn with a teal sari' },
 ]

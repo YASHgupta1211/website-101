@@ -6,15 +6,19 @@ import { FooterInformationLinks, informationLinks } from './InformationLinks'
 import { hasSupportContact, SupportLinks } from './Support'
 import { showcasePhotos } from './homeShowcase'
 import { premiumJourney } from './premiumJourney'
+import { switchToAnotherAccount, useMarketingAccount } from './marketingAccount'
 
 function ContentHeader({ path }: { path: string }) {
   const [navOpen, setNavOpen] = useState(false)
+  const account = useMarketingAccount()
   return <header className="topbar site-header marketing-header">
     <a className="brand" href="/" aria-label="Jewel Studio home"><span className="brand-monogram" aria-hidden="true">J</span><span>jewel<span className="brand-light">studio</span></span></a>
     <button className="mobile-menu-toggle" type="button" aria-expanded={navOpen} aria-controls="site-navigation" onClick={() => setNavOpen(value => !value)}>{navOpen ? 'Close' : 'Menu'}</button>
     <HeaderNavigation open={navOpen} onNavigate={() => setNavOpen(false)} path={path} />
     {!(import.meta.env.DEV && import.meta.env.MODE === 'free-test' && import.meta.env.VITE_LOCAL_TEST_GUEST === 'true') &&
-      <a className="header-signin" href="/signin">Sign in</a>}
+      (account
+        ? <a className="header-signin header-account" href="/studio" title={'Signed in as ' + account.email}><span aria-hidden="true">{account.email[0].toUpperCase()}</span>My account</a>
+        : <a className="header-signin" href="/signin">Sign in</a>)}
   </header>
 }
 
@@ -161,6 +165,7 @@ function PremiumPhone() {
 }
 
 function PremiumContent() {
+  const account = useMarketingAccount()
   const subscribe = <a className="hero-cta" href="/business/subscribe">Subscribe to Premium <span aria-hidden="true">→</span></a>
   return <>
     <section className="premium-hero" aria-labelledby="premium-title">
@@ -173,6 +178,7 @@ function PremiumContent() {
           <a className="hero-link" href="#premium-how">See how it works</a>
         </div>
         <p className="premium-hero-note">Monthly plan. Pricing will be announced at launch.</p>
+        {account && <p className="premium-account-line">Signed in as <strong>{account.email}</strong>. Premium will be added to this account. <button type="button" className="text-button" onClick={() => void switchToAnotherAccount()}>Use a different account</button></p>}
       </div>
       <PremiumPhone />
     </section>

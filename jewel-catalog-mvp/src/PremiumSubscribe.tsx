@@ -3,6 +3,7 @@ import { useAuth } from './AuthContext'
 import { suiteRequest } from './suiteApi'
 import { hasSupportContact, SupportLinks } from './Support'
 import { ShopJourney } from './ShopJourney'
+import { formatPhone } from './PhoneNumberInput'
 import { journeyStep } from './premiumJourney'
 
 type Subscription = {
@@ -20,7 +21,7 @@ const features = [
 ]
 
 export function PremiumSubscribe() {
-  const { account, refreshAccount } = useAuth()
+  const { user, account, refreshAccount, logout } = useAuth()
   const [state, setState] = useState<Subscription | null>(null)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
@@ -58,6 +59,7 @@ export function PremiumSubscribe() {
     <ShopJourney account={account} current={journeyStep.premium} />
     <p className="eyebrow">Step 1 of 6</p>
     <h1 id="premium-subscribe-title">{active ? 'Your Premium plan is on' : 'Start Premium to open your shop'}</h1>
+    {user && <p className="premium-account-line">Signed in as <strong>{user.email || formatPhone(user.phoneNumber)}</strong>. {active ? 'Premium is on this account.' : 'Premium will be added to this account.'} <button type="button" className="text-button" disabled={busy} onClick={() => void logout('/business/subscribe')}>Use a different account</button></p>}
     {!active && <p>Premium gives you your own shop page to share with customers. After you start, we&apos;ll help you add your shop details and photos. Customers can&apos;t see anything until you make your shop live.</p>}
     {error && <p role="alert" className="error-message">{error} {!state && <button type="button" className="text-button" onClick={() => setReload(value => value + 1)}>Try again</button>}</p>}
     {!state && !error && <p role="status">Checking your plan...</p>}

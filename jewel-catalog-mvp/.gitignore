@@ -9,3 +9,6 @@ node_modules/
 dist/
 .firebase/
 firebase-debug.log*
+
+# Spare design images kept locally (not built or committed)
+design-assets/*/

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -8,6 +8,19 @@ const root = process.cwd()
 const outputDir = path.resolve(root, process.env.JEWEL_BUILD_OUTPUT_DIR || 'dist')
 const env = { ...loadEnv('production', root, 'VITE_'), ...process.env }
 const server = await createServer({ mode: 'production', server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
+// Server rendering sees source image paths (/src/assets/...). Point them at the hashed build files.
+const builtAssets = await readdir(path.join(outputDir, 'assets')).catch(() => [])
+function builtAssetUrl(sourcePath) {
+  const { name, ext } = path.posix.parse(sourcePath)
+  const matches = builtAssets.filter(file => file.startsWith(name + '-') && file.endsWith(ext) && /^[A-Za-z0-9_-]{8}$/.test(file.slice(name.length + 1, -ext.length)))
+  if (matches.length !== 1) throw new Error(`Prerender could not find one built file for ${sourcePath} (found ${matches.length}).`)
+  return '/assets/' + matches[0]
+}
+const withBuiltAssets = html => {
+  const result = html.replace(/\/src\/assets\/[A-Za-z0-9_./-]+?\.(?:webp|png|jpe?g|svg|gif|avif)/g, builtAssetUrl)
+  if (result.includes('/src/')) throw new Error('Prerendered HTML still contains a /src/ path.')
+  return result
+}
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]))
 try {
   const { contentPaths, productVideos } = await server.ssrLoadModule('/src/content/productContent.ts')
@@ -36,7 +49,7 @@ try {
     ].join('\n    ')
     const html = template.replace(/<title>[\s\S]*?<\/title>/, '').replace(/<meta\s+name="description"[^>]*>/, '')
       .replace('</head>', tags + '\n  </head>')
-      .replace('<div id="root"></div>', `<div id="root" data-prerendered="${route}">${renderToString(createElement(MarketingPage, { path: route }))}</div>`)
+      .replace('<div id="root"></div>', `<div id="root" data-prerendered="${route}">${withBuiltAssets(renderToString(createElement(MarketingPage, { path: route })))}</div>`)
     const directory = path.join(outputDir, route)
     await mkdir(directory, { recursive: true })
     await writeFile(path.join(directory, 'index.html'), html)

@@ -224,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function logout(redirect = '/') {
     if (firebaseAuth) await signOut(firebaseAuth)
     setProfile(null)
-    window.location.assign(redirect === '/signin' || redirect.startsWith('/shop/') ? redirect : '/')
+    window.location.assign(redirect === '/signin' || redirect === '/business/subscribe' || redirect.startsWith('/shop/') ? redirect : '/')
   }
 
   const user = session.user

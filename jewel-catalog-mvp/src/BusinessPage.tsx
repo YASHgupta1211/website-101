@@ -11,6 +11,7 @@ import { CatalogBoard, type FinishedImage } from './CatalogBoard'
 import { AccountAccessNotice } from './AccountAccessNotice'
 import { localTestGuest, localTestSample, sharedDemoMode } from './firebase'
 import { PremiumSubscribe } from './PremiumSubscribe'
+import { formatPhone, PhoneNumberInput } from './PhoneNumberInput'
 import { ShopJourney } from './ShopJourney'
 import { journeyStep } from './premiumJourney'
 import { hasSupportContact, SupportLinks } from './Support'
@@ -128,7 +129,7 @@ function ShopDetailsForm({ shop }: { shop?: Shop }) {
     }
     if (details.contact_phone && !/^\+[1-9][0-9]{7,14}$/.test(details.contact_phone)) {
       setField('phone')
-      setError('Include the country code, for example +919876543210.')
+      setError('Check the number. Choose the country code, then enter the mobile number, for example 98765 43210.')
       setShowOptional(true)
       requestAnimationFrame(() => phoneInput.current?.focus())
       return
@@ -183,12 +184,10 @@ function ShopDetailsForm({ shop }: { shop?: Shop }) {
     <label>Opening hours <span>(optional)</span>
       <input maxLength={160} value={details.opening_hours} onChange={event => setDetails({ ...details, opening_hours: event.target.value })} />
     </label>
-    <label>Phone number for customers <span>(optional)</span>
-      <input ref={phoneInput} type="tel" maxLength={24} placeholder="+919876543210" value={details.contact_phone}
-        onChange={event => setDetails({ ...details, contact_phone: event.target.value.replace(/[\s()-]/g, '') })}
-        aria-invalid={field === 'phone' || undefined} aria-describedby={field === 'phone' ? 'shop-phone-help shop-phone-error' : 'shop-phone-help'} />
-    </label>
-    <p id="shop-phone-help" className="field-help">Customers can call or WhatsApp you on this number. Start with +91.</p>
+    <PhoneNumberInput label="Phone number for customers (optional)" inputRef={phoneInput} value={details.contact_phone}
+      onChange={value => setDetails({ ...details, contact_phone: value })} invalid={field === 'phone'}
+      describedBy={field === 'phone' ? 'shop-phone-help shop-phone-error' : 'shop-phone-help'} />
+    <p id="shop-phone-help" className="field-help">Customers can call or WhatsApp you on this number.</p>
     {field === 'phone' && <p id="shop-phone-error" role="alert" className="error-message">{error}</p>}
   </div>
 
@@ -534,9 +533,9 @@ function CustomerManager({ admin = false }: { admin?: boolean }) {
   async function load() { try { setData(await suiteRequest(admin ? '/admin/leads' : '/owner/customers')); setError('') } catch (err) { setError((err as Error).message) } }
   useEffect(() => { void load() }, [admin])
   return <section className="customer-manager"><h1>{admin ? 'Platform leads' : 'Your customers'}</h1><p>{admin ? 'Shop owners and customers across Jewel Studio.' : 'People who asked you to call back about a piece, and customers who signed up on your shop. Only send offers to people who said yes to offers.'}</p><button className="secondary-button" onClick={() => void load()}>Refresh</button>{error && <p role="alert" className="error-message">{error}</p>}{!data && !error && <p role="status">Loading contacts...</p>}
-    {data?.owners && <div className="panel"><h2>Shop owners</h2>{data.owners.map(owner => <p key={owner.id}>{owner.shop_name} · {owner.email} · {owner.phone}</p>)}</div>}
-    <div className="panel"><h2>Customers who signed up</h2>{data?.customers.length === 0 && <p>No one has signed up yet. Share your shop link or QR code to get started.</p>}{data?.customers.map(customer => <p key={customer.id}>{customer.name} · <a href={'tel:' + customer.phone}>{customer.phone}</a> · {customer.marketing ? 'Happy to get offers' : 'No offers, please'}</p>)}</div>
-    {!admin && <div className="panel"><h2>Asked you to call back</h2>{data?.callbacks?.length === 0 && <p>No one has asked yet. When a customer taps Ask for a callback on a piece, they appear here.</p>}{data?.callbacks?.map(item => <article className="callback-card" key={item.id}><h3>{item.product_name}</h3><p>{item.name} · <a href={'tel:' + item.phone}>{item.phone}</a> · {new Date(item.requested_at * 1000).toLocaleString()}</p><label>Status<select value={item.status} onChange={event => { void suiteRequest('/owner/callbacks/' + item.id, { status: event.target.value }, 'PATCH').then(load).catch(err => setError(err.message)) }}>{['New','Contacted','Closed'].map(status => <option key={status}>{status}</option>)}</select></label></article>)}</div>}
+    {data?.owners && <div className="panel"><h2>Shop owners</h2>{data.owners.map(owner => <p key={owner.id}>{owner.shop_name} · {owner.email} · {formatPhone(owner.phone)}</p>)}</div>}
+    <div className="panel"><h2>Customers who signed up</h2>{data?.customers.length === 0 && <p>No one has signed up yet. Share your shop link or QR code to get started.</p>}{data?.customers.map(customer => <p key={customer.id}>{customer.name} · <a href={'tel:' + customer.phone}>{formatPhone(customer.phone)}</a> · {customer.marketing ? 'Happy to get offers' : 'No offers, please'}</p>)}</div>
+    {!admin && <div className="panel"><h2>Asked you to call back</h2>{data?.callbacks?.length === 0 && <p>No one has asked yet. When a customer taps Ask for a callback on a piece, they appear here.</p>}{data?.callbacks?.map(item => <article className="callback-card" key={item.id}><h3>{item.product_name}</h3><p>{item.name} · <a href={'tel:' + item.phone}>{formatPhone(item.phone)}</a> · {new Date(item.requested_at * 1000).toLocaleString()}</p><label>Status<select value={item.status} onChange={event => { void suiteRequest('/owner/callbacks/' + item.id, { status: event.target.value }, 'PATCH').then(load).catch(err => setError(err.message)) }}>{['New','Contacted','Closed'].map(status => <option key={status}>{status}</option>)}</select></label></article>)}</div>}
   </section>
 }
 

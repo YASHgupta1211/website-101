@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
+import { formatPhone } from './PhoneNumberInput'
 import { type Profile, type ProfileFields, useAuth } from './AuthContext'
 import { apiFetch } from './api'
 import { localTestGuest, sharedDemoMode } from './firebase'
@@ -152,7 +153,7 @@ export function AccountProfile({ picture }: { picture: string }) {
         </div>
         <div className="profile-contact-row">
           <dt>Phone number</dt>
-          <dd className="profile-contact-value">{phone || 'Not added'}</dd>
+          <dd className="profile-contact-value">{formatPhone(phone) || 'Not added'}</dd>
           <dd className="profile-contact-status">
             {phoneVerified ? <span className="profile-verified">Verified</span>
               : canVerifyPhone ? <button className="text-button profile-verify-phone" type="button" aria-label={showPhone ? 'Close phone verification' : 'Verify phone number'} aria-expanded={showPhone} aria-controls={phoneFormId} onClick={() => setShowPhone(value => !value)}>{showPhone ? 'Close' : 'Verify'}</button>

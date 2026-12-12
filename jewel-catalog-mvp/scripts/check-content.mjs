@@ -17,6 +17,8 @@ try {
     const html = await readFile(path.join(outputDir, route, 'index.html'), 'utf8')
     assert.equal((html.match(/<h1(?:\s|>)/g) || []).length, 1, route + ' needs one H1 in its HTML response')
     assert(html.includes(`data-prerendered="${route}"`), route)
+    assert(!html.includes('/src/'), route + ' must not reference source files')
+    for (const [, src] of html.matchAll(/<img[^>]+src="(\/assets\/[^"]+)"/g)) await readFile(path.join(outputDir, src))
     const title = html.match(/<title>(.*?)<\/title>/)?.[1]
     assert(title && !titles.has(title), 'Each content page needs a unique title')
     titles.add(title)

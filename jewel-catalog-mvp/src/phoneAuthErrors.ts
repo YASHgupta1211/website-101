@@ -8,7 +8,7 @@ const MESSAGES: Record<string, string> = {
   'auth/missing-app-credential': 'The browser security check did not finish. Refresh the page and try again.',
   'auth/captcha-check-failed': 'The browser security check expired or failed. Refresh the page and try again.',
   'auth/invalid-recaptcha-token': 'The browser security check expired. Refresh the page and try again.',
-  'auth/invalid-phone-number': 'Enter your phone number with its country code, for example +919876543210.',
+  'auth/invalid-phone-number': 'Check your mobile number. Choose the country code, then enter the number, for example 98765 43210.',
   'auth/invalid-verification-code': 'That SMS code is incorrect. Check the code and try again.',
   'auth/missing-verification-code': 'Enter the verification code from your SMS.',
   'auth/code-expired': 'This code has expired. Request a new code.',

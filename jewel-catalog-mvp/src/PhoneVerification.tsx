@@ -3,6 +3,7 @@ import { linkWithPhoneNumber, RecaptchaVerifier, signInWithPhoneNumber, type Con
 import { configuredAuth, authEmulatorMode, emulatorPhoneCode, sharedDemoMode, TEST_PHONE } from './firebase'
 import { useAuth } from './AuthContext'
 import { phoneAuthError } from './phoneAuthErrors'
+import { formatPhone, PhoneNumberInput } from './PhoneNumberInput'
 
 export function PhoneVerification({ onVerified, linkOnly = false }: { onVerified?: () => void; linkOnly?: boolean }) {
   const { user, refreshUser } = useAuth()
@@ -25,10 +26,10 @@ export function PhoneVerification({ onVerified, linkOnly = false }: { onVerified
     return () => clearTimeout(timer)
   }, [cooldown])
   if (sharedDemoMode) return <p className="field-help">Demo only: no phone number is collected and no SMS or callback is sent.</p>
-  if (user?.phoneNumber) return <p className="verification-done">Phone verified: {user.phoneNumber}</p>
+  if (user?.phoneNumber) return <p className="verification-done">Phone verified: {formatPhone(user.phoneNumber)}</p>
   async function submit() {
     if (submitting.current) return
-    if ((!authEmulatorMode && !consent) || !/^\+[1-9]\d{7,14}$/.test(phone)) { setError(authEmulatorMode ? 'Enter a number with its country code.' : 'Enter a number with country code and agree to receive a verification SMS.'); return }
+    if ((!authEmulatorMode && !consent) || !/^\+[1-9]\d{7,14}$/.test(phone)) { setError(authEmulatorMode ? 'Choose your country code and enter your mobile number.' : 'Enter your mobile number and tick the box to receive a verification SMS.'); return }
     submitting.current = true; setBusy(true); setError(''); setErrorCode('')
     try {
       const signedIn = configuredAuth().currentUser
@@ -63,7 +64,7 @@ export function PhoneVerification({ onVerified, linkOnly = false }: { onVerified
     } finally { submitting.current = false; setBusy(false) }
   }
   return <div className="phone-verification">
-    <label>Phone number<input type="tel" autoComplete="tel" value={phone} disabled={busy || !!confirmation} onChange={event => setPhone(event.target.value)} /></label>
+    <PhoneNumberInput value={phone} onChange={setPhone} disabled={busy || !!confirmation} />
     {!authEmulatorMode && <label className="consent-line"><input type="checkbox" checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)} /><span>I agree to receive a verification SMS. My number is sent to Google for sign-in and abuse prevention. Message rates may apply.</span></label>}
     {confirmation && <label>{authEmulatorMode ? "Verification code" : "SMS code"}<input value={code} autoComplete="one-time-code" inputMode="numeric" onChange={event => setCode(event.target.value)} /></label>}
     <div ref={captcha} />

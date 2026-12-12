@@ -13,7 +13,7 @@ import { WalletPage, PlansPage, PlansSection } from './WalletPage'
 import { AccountAccessNotice } from './AccountAccessNotice'
 import { StudioVerification } from './StudioVerification'
 import { localTestGuest, pilotEmailOnly } from './firebase'
-import { bridalGarden, photoComparisons, showcasePhotos, studioSari } from './homeShowcase'
+import { bridalGarden, pendantColours, payalLooks, photoComparisons, showcasePhotos } from './homeShowcase'
 import originalBridalGarden from './assets/home-showcase/original-bridal-garden.webp'
 import { PurchasePolicy, SupportLinks } from './Support'
 const BusinessPage = lazy(() => import('./BusinessPage').then(module => ({ default: module.BusinessPage })))
@@ -24,17 +24,6 @@ const SIGNED_IN_NAVIGATION_PATHS = new Set(['/', '/studio', '/studio/requests', 
 
 function routePath(pathname: string) {
   return pathname.replace(/\/+$/, '') || '/'
-}
-
-function StylingPhoto({ index, alt, priority = false }: { index: number; alt: string; priority?: boolean }) {
-  const photos = [
-    [678, 487, 130, 8, 393, 458], [526, 453, 17, 0, 438, 438],
-    [552, 303, 53, 13, 436, 284], [325, 457, 28, 0, 258, 457],
-  ]
-  const [width, height, x, y, cropWidth, cropHeight] = photos[index - 1]
-  return <div className="reference-photo" style={{ aspectRatio: `${cropWidth} / ${cropHeight}` }}>
-    <img src={`/images/style-example-${index}.png`} alt={alt} loading={priority ? 'eager' : 'lazy'} style={{ width: `${width / cropWidth * 100}%`, height: `${height / cropHeight * 100}%`, left: `${-x / cropWidth * 100}%`, top: `${-y / cropHeight * 100}%` }} />
-  </div>
 }
 
 function showcaseOffset(track: HTMLUListElement, index: number) {
@@ -285,30 +274,40 @@ function LandingPage() {
         </ol>
         <div className="process-bottom"><a className="hero-cta" href="/studio">Try it with your photo</a></div>
       </section>
-      <section className="explore-section" id="gallery" tabIndex={-1} aria-labelledby="gallery-heading">
-        <div className="section-heading"><div><p className="eyebrow">Create like an artist</p><h2 id="gallery-heading">We let you customize.</h2></div><a className="hero-link" href="/studio">Create your image</a></div>
-        <p className="reference-gallery-note">See how lighting, outfits, and backgrounds change the look.</p>
-        <div className="reference-gallery new-style-gallery">
-          <figure><StylingPhoto index={2} alt="A smiling model wearing a gold necklace and earrings" /><figcaption><span>Soft daylight</span><span>Natural light brings out the details in the stones.</span></figcaption></figure>
-          <figure><StylingPhoto index={3} alt="Model in a red sari wearing gold jewellery against a dark backdrop" /><figcaption><span>Traditional red sari</span><span>A dark backdrop makes the gold stand out.</span></figcaption></figure>
-          <figure><img className="gallery-result-photo" src={studioSari} alt="Gold jewellery worn with a silk sari" loading="lazy" /><figcaption><span>Sari in the Studio</span><span>A plain background keeps the focus on the necklace.</span></figcaption></figure>
+      <section className="explore-section example-pairs-section" id="gallery" tabIndex={-1} aria-labelledby="gallery-heading">
+        <div className="section-heading"><div><p className="eyebrow">Real examples</p><h2 id="gallery-heading">Your photo in, a catalog photo out.</h2></div><a className="hero-link" href="/studio">Try it with your photo</a></div>
+        <p className="reference-gallery-note">Each pair shows an everyday photo of a piece next to the image Jewel Studio made from it. The jewellery stays the same; only the setting changes. Results are AI-generated.</p>
+        <div className="example-pair-grid">{photoComparisons.map(photo => (
+          <article className="example-pair" key={photo.title + photo.look}>
+            <div className="example-pair-images">
+              <figure className="example-pair-original"><img src={photo.original} alt={photo.originalAlt} loading="lazy" style={photo.originalPosition ? { objectPosition: photo.originalPosition } : undefined} /><figcaption>Your photo</figcaption></figure>
+              <span className="example-pair-arrow" aria-hidden="true">→</span>
+              <figure className="example-pair-result"><img src={photo.result} alt={photo.resultAlt} loading="lazy" style={photo.resultPosition ? { objectPosition: photo.resultPosition } : undefined} /><figcaption>Jewel Studio</figcaption></figure>
+            </div>
+            <h3>{photo.title}</h3>
+            <p>{photo.look}</p>
+          </article>
+        ))}</div>
+      </section>
+      <section className="explore-section looks-section" aria-labelledby="looks-heading">
+        <div className="section-heading"><div><p className="eyebrow">Create like an artist</p><h2 id="looks-heading">One piece, many looks.</h2></div><a className="hero-link" href="/studio">Create your image</a></div>
+        <p className="reference-gallery-note">Choose the background, outfit and setting. Here is a silver payal styled three ways.</p>
+        <div className="looks-grid">{payalLooks.map(look => <figure key={look.label}>
+          <img src={look.src} alt={look.alt} loading="lazy" style={look.position ? { objectPosition: look.position } : undefined} />
+          <figcaption><span>{look.label}</span><span>{look.note}</span></figcaption>
+        </figure>)}</div>
+        <div className="colour-swap">
+          <div className="colour-swap-images">{pendantColours.map(photo => <img key={photo.alt} src={photo.src} alt={photo.alt} loading="lazy" />)}</div>
+          <div className="colour-swap-copy">
+            <p className="eyebrow">Set the mood</p>
+            <h3>Pick outfit colours that suit the piece</h3>
+            <p>A Ganesha pendant with plum silk, and a heart pendant with a teal sari. Choose colours that flatter your jewellery and appeal to your customers.</p>
+          </div>
         </div>
         <aside className="extra-wishes gallery-wishes" aria-labelledby="gallery-wishes-title">
           <div><h3 id="gallery-wishes-title">Extra wishes</h3><p>Don’t forget to add an extra wish when creating your image. Describe the outfit, pose, or setting you have in mind.</p></div>
           <a className="hero-link" href="/studio">Try it in Studio</a>
         </aside>
-      </section>
-      <section className="photo-comparisons" aria-labelledby="comparison-heading">
-        <h2 id="comparison-heading">From original photo to studio look</h2>
-        <div className="comparison-grid">{photoComparisons.map(photo => (
-          <article className="comparison-card" key={photo.title}>
-            <h3>{photo.title}</h3>
-            <div className="comparison-pair">
-              <figure><img src={photo.original} alt={photo.originalAlt} loading="lazy" style={photo.originalPosition ? { objectFit: 'cover', objectPosition: photo.originalPosition } : undefined} /><figcaption>Original photo</figcaption></figure>
-              <figure><img src={photo.result} alt={photo.resultAlt} loading="lazy" style={photo.resultPosition ? { objectFit: 'cover', objectPosition: photo.resultPosition } : undefined} /><figcaption>Studio result</figcaption></figure>
-            </div>
-          </article>
-        ))}</div>
       </section>
       <PlansSection />
       <section className="pilot-section" id="access" aria-labelledby="access-heading"><div><p className="eyebrow">EARLY ACCESS</p><h2 id="access-heading">Try your first photo</h2><p>Sign in to upload a jewellery photo and choose a look.</p></div><a className="hero-cta" href="/studio">Create image</a></section>
