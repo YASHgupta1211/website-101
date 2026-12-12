@@ -60,6 +60,25 @@ Set `PILOT_ALLOWED_UIDS` to the comma-separated Firebase user UIDs approved for 
 
 Add `--email-only` after `--real-images` to require verified email for this pilot. Enable Google and Email link in Firebase Authentication. Either method can establish verified email, and the same UID allowlist applies to Studio and welcome credits. Apply `014_email_pilot_welcome.sql` after 011 to enable the welcome grant. Migration 014 is independent of 012 and 013. Existing balances remain usable while 014 is pending.
 
+## Premium test subscriptions on the link
+
+Add `--premium-test` to let real Google, email or phone accounts start a free 30-day
+Premium test subscription and set up a shop on this link. No payment is taken and no
+credits are granted.
+
+```powershell
+.\backend\.venv\Scripts\python.exe scripts/temporary_share.py --real-images --premium-test
+```
+
+Apply `backend/supabase/migrations/018_owner_subscriptions.sql` in the Supabase SQL
+editor first; the launcher stops with a message if the table is missing. The launcher
+sets `PREMIUM_SUBSCRIPTION_MODE=mock`, `PREMIUM_TEST_ON_TEMPORARY_SHARE=1` and
+`CATALOG_MODE=public` for this run only. Subscriptions are stored in
+`owner_subscriptions` against the signed-in Firebase account. Shops published here are
+real Supabase records and stay visible on later links while their test subscription
+lasts. The flag is refused on Render (`RENDER` set) and `render.yaml` keeps
+subscriptions off.
+
 ## Share with demo testers
 
 Use the following command instead of the normal real-account preview:

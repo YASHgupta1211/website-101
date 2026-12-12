@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / 'backend/backups/temporary-share'
 
 
-def wait_ready(url, process):
-    for _ in range(120):
+def wait_ready(url, process, attempts=120):
+    for _ in range(attempts):
         if process.poll() is not None:
             raise RuntimeError('Service stopped; inspect temporary-share logs locally.')
         try:
@@ -46,7 +46,7 @@ def live_settings(backend):
                 CATALOG_STAFF_UIDS='', ADMIN_UIDS='', IMAGE_RETENTION_DAYS='30')
 
 
-def check_cloud_schema(live):
+def check_cloud_schema(live, premium_test=False):
     from app.supabase_backend import DataStoreError, SupabaseAPI, SupabaseRepository
 
     cloud = SupabaseAPI()
@@ -67,6 +67,13 @@ def check_cloud_schema(live):
         if wallets and SupabaseRepository().get_wallet(wallets[0]['owner_id']).get('welcome_credits') != 5:
             raise RuntimeError('Apply 011_welcome_five.sql before sharing live images.')
         SupabaseRepository().initialize()
+    if premium_test:
+        try:
+            cloud.rows('owner_subscriptions', {'select': 'owner_id', 'limit': '0'})
+        except DataStoreError as error:
+            if error.status_code not in (400, 404):
+                raise
+            raise RuntimeError('Apply 018_owner_subscriptions.sql in Supabase before using --premium-test.') from None
     if cloud.rows('jobs', {'select': 'job_id', 'status': 'in.(received,queued,processing)', 'limit': '1'}):
         raise RuntimeError('Finish existing cloud requests before starting the sharing worker.')
 
@@ -77,7 +84,10 @@ def main():
     modes.add_argument('--demo', action='store_true', help='Separate demo shops; no real Google/phone signup or image calls.')
     modes.add_argument('--real-images', action='store_true', help='Enable billed image calls for allowlisted, verified Firebase accounts.')
     parser.add_argument('--email-only', action='store_true', help='Use verified email instead of phone for the live pilot.')
+    parser.add_argument('--premium-test', action='store_true', help='Free 30-day test Premium subscriptions and shop setup on this link. No payment.')
     args = parser.parse_args()
+    if args.premium_test and args.demo:
+        parser.error('--premium-test cannot be used with --demo.')
     if args.email_only and not args.real_images:
         parser.error('--email-only requires --real-images.')
     RUNTIME.mkdir(parents=True, exist_ok=True)
@@ -106,11 +116,16 @@ def main():
         raise RuntimeError('Configure Firebase Admin credentials outside the repository.')
     image_settings = live_settings(backend) if args.real_images else dict(GENERATION_MODE='mock', OPENAI_API_KEY='')
     backend.update(image_settings)
+    if args.premium_test:
+        # Only this launcher sets the share flag; Render and other deployments keep subscriptions off.
+        backend.update(PREMIUM_SUBSCRIPTION_MODE='mock', PREMIUM_TEST_ON_TEMPORARY_SHARE='1', CATALOG_MODE='public')
+    else:
+        backend.update(PREMIUM_SUBSCRIPTION_MODE='off', PREMIUM_TEST_ON_TEMPORARY_SHARE='')
     # Check the database before allocating a temporary hostname.
     try:
         os.environ.update(backend)
         if not args.demo:
-            check_cloud_schema(args.real_images)
+            check_cloud_schema(args.real_images, args.premium_test)
     finally:
         os.environ.clear()
         os.environ.update(inherited)
@@ -150,6 +165,14 @@ def main():
             raise RuntimeError('Firebase domain configuration requires console access (HTTP ' + str(response.status_code) + ').')
         domains = response.json().get('authorizedDomains', [])
         hostname = origin.split('//')[1]
+        # Remove the hostname this launcher added last time if that run was stopped by force.
+        previous_file = RUNTIME / 'address.txt'
+        previous = previous_file.read_text(encoding='utf-8').strip().split('//')[-1] if previous_file.is_file() else ''
+        if previous.endswith('.trycloudflare.com') and previous != hostname and previous in domains:
+            domains = [item for item in domains if item != previous]
+            cleanup = session.patch(config_url, params={'updateMask': 'authorizedDomains'}, json={'authorizedDomains': domains}, timeout=30)
+            if not cleanup.ok:
+                print('Remove the expired temporary hostname from Firebase authorized domains.', file=sys.stderr)
         if hostname not in domains:
             response = session.patch(config_url, params={'updateMask': 'authorizedDomains'},
                                      json={'authorizedDomains': domains + [hostname]}, timeout=30)
@@ -192,7 +215,8 @@ def main():
         wait_ready('http://127.0.0.1:8002/health', api)
         web = start('web', [node, str(ROOT / 'node_modules/vite/bin/vite.js'), 'preview', '--config', str(config)], ROOT, build_env)
         wait_ready('http://127.0.0.1:8787/', web)
-        wait_ready(origin + '/api/health', tunnel)
+        # New quick-tunnel hostnames can take a few minutes to resolve.
+        wait_ready(origin + '/api/health', tunnel, attempts=360)
         with urlopen(origin + '/api/generation-settings', timeout=15) as response:
             if json.load(response).get('mode') != image_settings['GENERATION_MODE']:
                 raise RuntimeError('The public API did not start in the requested generation mode.')
@@ -200,6 +224,8 @@ def main():
         print('PUBLIC WEBSITE: ' + origin, flush=True)
         print('Firebase hostname authorized. Ctrl+C stops sharing.', flush=True)
         print('Live images enabled for invited accounts; image calls are billed.' if args.real_images else 'Mock generation.', flush=True)
+        if args.premium_test:
+            print('Premium test subscriptions enabled: free 30 days, no payment.', flush=True)
         if args.demo:
             print('Try demo enabled: separate test shops, two-hour sessions, 30 sessions per run.', flush=True)
         while all(child.poll() is None for child in children):

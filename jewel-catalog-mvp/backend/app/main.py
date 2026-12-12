@@ -137,6 +137,8 @@ def check_payment_schema():
 
 @app.exception_handler(DataStoreError)
 async def cloud_error(request, exc):
+    # The message holds only the upstream HTTP status, never credentials or response bodies.
+    logger.warning('Cloud data error on %s %s: %s', request.method, request.url.path, exc)
     return JSONResponse(status_code=503, content={"detail": "Cloud data is temporarily unavailable. Please try again."}, headers={"Cache-Control": "private, no-store"})
 
 

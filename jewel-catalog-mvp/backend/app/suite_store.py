@@ -13,13 +13,20 @@ from app.database_indexes import initialize_suite_indexes
 TABLES = ('shops', 'products', 'collections', 'shop_customers', 'favourites', 'callbacks', 'owner_leads', 'legacy_owners')
 
 
-def premium_subscription_mode():
-    """'off' keeps manual shop entitlements only; 'mock' grants free local test subscriptions.
+def temporary_share_test_premium():
+    """True only on the temporary tunnel launched with --premium-test; never on Render."""
+    return os.getenv('PREMIUM_TEST_ON_TEMPORARY_SHARE') == '1' and not os.getenv('RENDER')
 
-    Mock never applies in production or with cloud storage, even if misconfigured.
+
+def premium_subscription_mode():
+    """'off' keeps manual shop entitlements only; 'mock' grants free 30-day test subscriptions.
+
+    Mock is for the local SQLite stack. With production settings or cloud storage it applies
+    only on the temporary share link that sets PREMIUM_TEST_ON_TEMPORARY_SHARE=1.
     """
     mode = os.getenv('PREMIUM_SUBSCRIPTION_MODE', 'off').strip().lower()
-    if mode == 'mock' and (os.getenv('APP_ENV') == 'production' or os.getenv('DATA_BACKEND', 'sqlite') != 'sqlite'):
+    if mode == 'mock' and (os.getenv('APP_ENV') == 'production' or os.getenv('DATA_BACKEND', 'sqlite') != 'sqlite') \
+            and not temporary_share_test_premium():
         return 'off'
     return mode if mode in ('off', 'mock') else 'off'
 
@@ -113,17 +120,24 @@ class SuiteStore:
             return row[0] if row else None
 
     def start_test_subscription(self, owner_id, days=30):
-        """Free local test subscription; idempotent while active. Never cloud or production."""
-        if premium_subscription_mode() != 'mock' or self.cloud:
+        """Free test subscription for the signed-in owner; idempotent while active. Grants no credits."""
+        if premium_subscription_mode() != 'mock':
             raise HTTPException(404, 'Premium subscriptions are not available yet.')
         now = int(time.time())
+        if self.cloud:
+            current = self.subscription_expiry(owner_id)
+            if current and current > now:
+                return current
+            expires = now + days * 86400
+            self.api.insert('owner_subscriptions', {'owner_id': owner_id, 'expires_at': expires, 'source': 'test'}, conflict='owner_id')
+            return expires
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
             row = conn.execute('SELECT expires_at FROM owner_subscriptions WHERE owner_id=?', (owner_id,)).fetchone()
             if row and row[0] > now:
                 return row[0]
             expires = now + days * 86400
-            conn.execute('''INSERT INTO owner_subscriptions(owner_id, expires_at, source) VALUES (?,?,'mock')
+            conn.execute('''INSERT INTO owner_subscriptions(owner_id, expires_at, source) VALUES (?,?,'test')
                 ON CONFLICT(owner_id) DO UPDATE SET expires_at=excluded.expires_at, source=excluded.source''', (owner_id, expires))
             return expires
 

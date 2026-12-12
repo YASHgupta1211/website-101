@@ -80,6 +80,11 @@ The Premium page's "Subscribe to Premium" button opens `/business/subscribe`.
   `APP_ENV=production` or `DATA_BACKEND` is not `sqlite`, and
   `validate_deployment` refuses to start with that combination.
 
+On the temporary Cloudflare link, `scripts/temporary_share.py --premium-test` turns the
+test subscription on with Supabase by setting `PREMIUM_TEST_ON_TEMPORARY_SHARE=1`. That
+flag is ignored and rejected on Render. The Premium page and subscribe page show the
+signed-in account, with a "Use a different account" option.
+
 Premium for a shop lasts until the later of its `shop_entitlements` row and its
 owner's `owner_subscriptions` row. Shops created before a subscription was
 required stay accessible. Migration 018 adds `owner_subscriptions` (private,

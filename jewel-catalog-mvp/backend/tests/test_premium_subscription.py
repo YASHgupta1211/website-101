@@ -11,7 +11,7 @@ import httpx
 
 BASE_ENV = {'DATA_BACKEND': 'sqlite', 'APP_ENV': 'development', 'ADMIN_UIDS': '', 'CATALOG_MODE': 'public',
             'PUBLIC_WEB_ORIGIN': 'http://localhost:5173', 'PILOT_EMAIL_ONLY': '0', 'PILOT_ALLOWED_UIDS': '',
-            'STUDIO_PHONE_VERIFICATION_ENABLED': '0', 'PREMIUM_MONTHLY_PRICE': ''}
+            'STUDIO_PHONE_VERIFICATION_ENABLED': '0', 'PREMIUM_MONTHLY_PRICE': '', 'PREMIUM_TEST_ON_TEMPORARY_SHARE': '', 'RENDER': ''}
 
 
 class PremiumSubscriptionTests(unittest.IsolatedAsyncioTestCase):
@@ -90,11 +90,47 @@ class MockModeTests(PremiumSubscriptionTests):
                 from app.suite_store import premium_subscription_mode
                 self.assertEqual(premium_subscription_mode(), 'off')
 
+    async def test_share_flag_allows_cloud_mock_but_never_on_render(self):
+        from app.suite_store import premium_subscription_mode
+        cloud = {'DATA_BACKEND': 'supabase', 'APP_ENV': 'production', 'PREMIUM_TEST_ON_TEMPORARY_SHARE': '1', 'RENDER': ''}
+        with patch.dict(os.environ, cloud):
+            self.assertEqual(premium_subscription_mode(), 'mock')
+        with patch.dict(os.environ, {**cloud, 'RENDER': 'true'}):
+            self.assertEqual(premium_subscription_mode(), 'off')
+
+    def test_cloud_subscription_is_owner_scoped_and_idempotent(self):
+        from app.suite_store import SuiteStore
+
+        class FakeAPI:
+            def __init__(self):
+                self.table = {}
+            def rows(self, table, params):
+                assert table == 'owner_subscriptions'
+                owner = params['owner_id'].removeprefix('eq.')
+                return [self.table[owner]] if owner in self.table else []
+            def insert(self, table, values, conflict=None, ignore=False):
+                assert table == 'owner_subscriptions' and conflict == 'owner_id' and values['source'] == 'test'
+                self.table[values['owner_id']] = {'expires_at': values['expires_at']}
+
+        with patch.dict(os.environ, {'DATA_BACKEND': 'supabase', 'APP_ENV': 'production', 'PREMIUM_TEST_ON_TEMPORARY_SHARE': '1', 'RENDER': ''}), \
+                patch('app.suite_store.SupabaseAPI', FakeAPI):
+            store = SuiteStore(self.main.DB_PATH)
+            first = store.start_test_subscription('alice')
+            self.assertAlmostEqual(first - time.time(), 30 * 86400, delta=60)
+            self.assertEqual(store.start_test_subscription('alice'), first)
+            self.assertIsNone(store.subscription_expiry('bob'))
+            store.api.table['bob'] = {'expires_at': int(time.time()) - 5}
+            self.assertGreater(store.start_test_subscription('bob'), time.time())
+
     def test_deployment_rejects_unsafe_subscription_config(self):
         from app.job_policy import validate_deployment
-        for values in [{'PREMIUM_SUBSCRIPTION_MODE': 'free'}, {'DATA_BACKEND': 'supabase'}, {'APP_ENV': 'production'}]:
+        for values in [{'PREMIUM_SUBSCRIPTION_MODE': 'free'}, {'DATA_BACKEND': 'supabase'}, {'APP_ENV': 'production'},
+                       {'PREMIUM_TEST_ON_TEMPORARY_SHARE': '1', 'PREMIUM_SUBSCRIPTION_MODE': 'off'},
+                       {'PREMIUM_TEST_ON_TEMPORARY_SHARE': '1', 'RENDER': 'true'}]:
             with patch.dict(os.environ, values), self.assertRaises(ValueError):
                 validate_deployment()
+        with patch.dict(os.environ, {'DATA_BACKEND': 'supabase', 'PREMIUM_TEST_ON_TEMPORARY_SHARE': '1', 'RENDER': ''}):
+            validate_deployment()
 
 
 class OffModeTests(PremiumSubscriptionTests):

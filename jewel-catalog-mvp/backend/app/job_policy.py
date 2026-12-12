@@ -108,8 +108,11 @@ def validate_deployment():
     subscription = os.getenv('PREMIUM_SUBSCRIPTION_MODE', 'off').strip().lower()
     if subscription not in ('off', 'mock'):
         raise ValueError('PREMIUM_SUBSCRIPTION_MODE must be off or mock.')
-    if subscription == 'mock' and (os.getenv('APP_ENV') == 'production' or os.getenv('DATA_BACKEND', 'sqlite') != 'sqlite'):
-        raise ValueError('Mock Premium subscriptions are only for local SQLite testing.')
+    share_test = os.getenv('PREMIUM_TEST_ON_TEMPORARY_SHARE') == '1'
+    if share_test and (os.getenv('RENDER') or subscription != 'mock'):
+        raise ValueError('PREMIUM_TEST_ON_TEMPORARY_SHARE is only for the temporary share link with mock subscriptions.')
+    if subscription == 'mock' and (os.getenv('APP_ENV') == 'production' or os.getenv('DATA_BACKEND', 'sqlite') != 'sqlite') and not share_test:
+        raise ValueError('Mock Premium subscriptions are only for local SQLite testing or the temporary share link.')
     if os.getenv('APP_ENV') != 'production':
         return
     if os.getenv('DATA_BACKEND') != 'supabase':
