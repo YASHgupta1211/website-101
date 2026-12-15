@@ -58,8 +58,8 @@ Known limits: in the Modern Wear look the payals are small (the style frames the
 whole model) and the teardrop charms are not visible; in the Studio look the
 payals stay almost straight because the pipeline preserves the photographed
 shape. Earlier payal looks (made from the AI flat lay `showcase-1.webp`, and
-`showcase-2.webp`) were replaced; `silver-payal.webp` duplicates `showcase-1.webp`
-and is unused.
+`showcase-2.webp`) were replaced. The unused `showcase-2` and `silver-payal`
+files (a duplicate of `showcase-1.webp`) were removed on 15 December 2026.
 
 | Comparison | Original | Studio result |
 | --- | --- | --- |

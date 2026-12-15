@@ -50,7 +50,7 @@ Done and committed on `launch-prep`, after `0a6c9c6`:
   - `backend/app/services/prompt_builder.py` now builds one compact brief in priority order: exact product, then customer choices, then varied art direction, then model rules, then finish.
   - The worker seeds the variation with the job ID, so every image gets its own light, pose, gaze, look and composition. Clients cannot set the seed.
   - Backgrounds and outfits map to concrete scenes and garments. Rings go on the ring finger.
-  - Surprise me (uncommitted, 15 December 2026) is now its own mode: the seller gives only the jewellery type and photo size, and gets one image. The existing photo check also writes a concept for the piece; mock runs fall back to letting the image model decide. Extra wishes now offer only regional outfit ideas (Kerala, Tamil, Marathi, Bengali, Gujarati, Punjabi) plus free text.
+  - Surprise me (committed in `e9bc004`) is now its own mode: the seller gives only the jewellery type and photo size, and gets one image. The existing photo check also writes a concept for the piece; mock runs fall back to letting the image model decide. Extra wishes now offer only regional outfit ideas (Kerala, Tamil, Marathi, Bengali, Gujarati, Punjabi) plus free text.
   - Wish texts are in `services/preferences.py`. See `docs/IMAGE_PROMPT.md`.
 - **Upload orientation:** `services/uploads.py` applies the EXIF orientation flag, because WhatsApp photos arrive sideways. Tested in `tests/test_upload_orientation.py`.
 - **Home page** (`src/App.tsx`, `homeShowcase.ts`, `SiteChrome.tsx`, `styles.css`):
@@ -83,7 +83,7 @@ Pending:
 3. Optional: set up Firebase test phone numbers or the Blaze plan for phone sign-in.
 4. The Examples gallery's bridal-ring "after" image, from Gemini, carries a JEWEL STUDIO badge. Replace it or confirm it is acceptable.
 5. The owner evaluates real images made with the new prompt. Tune the lists in `prompt_builder.py` from that feedback.
-6. Cleanup: `src/assets/home-showcase/silver-payal*` and `showcase-2*` are no longer used.
+6. Done 15 December 2026: removed the unused `silver-payal*` and `showcase-2*` home-showcase assets.
 7. `.agents/` (local agent skills) is intentionally left uncommitted.
 
 ## Current Implementation Status
