@@ -7,9 +7,9 @@ Read [AGENTS.md](AGENTS.md) for development rules and
 [ARCHITECTURE.md](ARCHITECTURE.md) for system design. Paths below are relative to
 `jewel-catalog-mvp/` unless stated otherwise.
 
-## Handoff: uncommitted work (15 December 2026)
+## Handoff: latest work (15 December 2026)
 
-None of this is committed yet. It is on `launch-prep`, which is also 1 commit ahead of origin: `e3c7a30` is not pushed. The owner has not yet said whether to commit or push.
+Committed as `e9bc004` on `launch-prep` and pushed to origin, together with `e3c7a30`. It is not merged to `main`.
 
 The work was verified locally only, with mock images, SQLite and the Auth emulator. Nothing has been deployed.
 - All 236 backend tests pass.
@@ -38,7 +38,7 @@ Local development:
 - **Test data:** that runtime holds many test "Bangles" creations from checks. Some were marked failed, or Ready with a placeholder image, by local fixtures.
 
 Next steps:
-1. Commit and push when the owner asks.
+1. Merge `launch-prep` into `main` when the owner approves.
 2. The owner runs real images, including Surprise me concepts, and gives feedback.
 3. Work through the Pending list below.
 
