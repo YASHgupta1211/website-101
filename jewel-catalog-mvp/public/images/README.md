@@ -29,9 +29,37 @@ and were used in the original walkthrough.
 
 ## Homepage showcase and comparisons
 
-The homepage assets live in `src/assets/home-showcase/`. The five
-slides use the uploader’s green bridal portrait, silver payal,
-black-sari earrings, ring on a model, and silver payal worn with a green sari.
+The homepage assets live in `src/assets/home-showcase/`. The hero slideshow has
+eight slides, one per jewellery type in the Studio picker: the uploader’s green
+bridal portrait (set), bracelet, black-sari earrings, ring on a model, bangles,
+necklace set with a beige sari, silver payal worn with a green sari, and maang
+teeka. The bracelet, bangles and maang teeka images (`bracelet.webp`,
+`bangles.webp`, `maang-teeka.webp`) were generated from text prompts with the
+OpenAI image API on 14 December 2026; they show invented pieces, not customer work.
+
+On 14 December 2026 the owner confirmed the comparison pairs are customer
+creations and chose the heading “Sample creations by our customers”.
+
+The “One photo. Many looks.” section shows `original-payal.webp` as the
+uploaded photo: the seller’s real phone photo
+`pictures/Raw/WhatsApp Image 2026-12-01 at 5.39.17 PM.jpeg` (outside the repo),
+with its EXIF orientation applied (stored sideways, flag 8). The three looks were
+made from that corrected photo on 14 December 2026 with the Jewel Studio pipeline
+(`generate_catalog_image`, Catalogue 3:4). Six billed calls made two candidates
+per look; the chosen ones, with the extra wish shown on the page:
+
+| File | Shot style | Settings | Extra wish |
+| --- | --- | --- | --- |
+| `payal-closeup.webp` | Close-up | Female model, Traditional, Medium skin tone, Wedding | Natural daylight and real skin texture, red bridal lehenga with gold zari, mehndi on the feet, vintage carpet |
+| `payal-modern.webp` | Modern Wear | Female model, Contemporary, Medium skin tone, Garden | One full-frame photo: sitting on old sandstone courtyard steps, feet forward near the camera, emerald kurta, marigold petals in soft morning sun |
+| `payal-studio.webp` | Studio | Product only, Silk | Both payals draped in graceful curves over folds of deep green silk, angled view, soft spotlight |
+
+Known limits: in the Modern Wear look the payals are small (the style frames the
+whole model) and the teardrop charms are not visible; in the Studio look the
+payals stay almost straight because the pipeline preserves the photographed
+shape. Earlier payal looks (made from the AI flat lay `showcase-1.webp`, and
+`showcase-2.webp`) were replaced; `silver-payal.webp` duplicates `showcase-1.webp`
+and is unused.
 
 | Comparison | Original | Studio result |
 | --- | --- | --- |

@@ -1,13 +1,12 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { createElement } from 'react'
-import { renderToString } from 'react-dom/server'
 import { createServer, loadEnv } from 'vite'
 
 const root = process.cwd()
 const outputDir = path.resolve(root, process.env.JEWEL_BUILD_OUTPUT_DIR || 'dist')
 const env = { ...loadEnv('production', root, 'VITE_'), ...process.env }
-const server = await createServer({ mode: 'production', server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
+// Keep this server's dependency cache apart from a running dev server's.
+const server = await createServer({ mode: 'production', cacheDir: 'node_modules/.vite-prerender', server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
 // Server rendering sees source image paths (/src/assets/...). Point them at the hashed build files.
 const builtAssets = await readdir(path.join(outputDir, 'assets')).catch(() => [])
 function builtAssetUrl(sourcePath) {
@@ -26,6 +25,8 @@ try {
   const { contentPaths, productVideos } = await server.ssrLoadModule('/src/content/productContent.ts')
   const { contentMetadata, siteOrigin } = await server.ssrLoadModule('/src/content/contentSeo.ts')
   const { MarketingPage } = await server.ssrLoadModule('/src/MarketingPages.tsx')
+  // Load React through Vite too, so the page and the renderer share one copy of React.
+  const { createElement, renderToString } = await server.ssrLoadModule('/scripts/prerender-react.ts')
   const origin = siteOrigin(env.VITE_SITE_URL || '')
   for (const video of productVideos) {
     const thumbnail = new URL(video.thumbnailUrl)

@@ -7,17 +7,24 @@ JewelleryType = Literal["Jewellery Set", "Bracelet", "Earring", "Ring", "Bangles
 ShotStyle = Literal["Macro", "Flat Lay", "Studio", "White Background", "Shop Display", "Indian Bridal", "Modern Wear", "Close-up", "Lifestyle"]
 ExportPreset = Literal["Catalogue", "Instagram Post", "Lookbook", "Instagram Story", "WhatsApp Catalog"]
 WORN_STYLES = {"Indian Bridal", "Modern Wear", "Close-up"}
+# (group, prompt text). The prompt builder uses WORN_WISH_TEXT instead when a model wears the piece.
 WISH_PRESETS = {
-    'soft_daylight': ('lighting', 'Soft daylight and gentle shadows.'),
-    'dramatic_shadows': ('lighting', 'Sculptural shadows with clear light on the jewellery.'),
-    'minimal_studio': ('setting', 'Minimal studio with a clean, quiet backdrop.'),
-    'underwater': ('setting', 'An underwater editorial with rippling light, natural movement and an unobstructed view of the jewellery.'),
-    'clean_editorial': ('mood', 'Clean editorial styling with a restrained palette.'),
-    'festive_campaign': ('mood', 'Festive campaign styling with rich complementary colour.'),
+    'soft_daylight': ('lighting', 'Soft daylight: gentle, diffused window or open-shade light with soft shadows.'),
+    'dramatic_shadows': ('lighting', 'Dramatic shadows: one hard directional light carving deep shadows, the piece itself fully lit.'),
+    'minimal_studio': ('setting', 'Minimal studio: a clean, quiet single-colour backdrop and nothing else.'),
+    'underwater': ('setting', 'Underwater: a real underwater photograph in clear, sunlit water; the piece rests on rippled pale sand '
+                              'or floats among fine bubbles, with caustic light patterns playing across it.'),
+    'clean_editorial': ('mood', 'Clean editorial: a restrained palette, precise composition and calm space.'),
+    'festive_campaign': ('mood', 'Festive campaign: rich, celebratory colour, warm glow and festive details.'),
     'bengali_festive': ('wardrobe', 'Bengali festive wardrobe, such as a red-and-white sari or a kurta appropriate to the selected styling.'),
     'tamil_festive': ('wardrobe', 'Tamil festive wardrobe, such as a silk sari with jasmine flowers or a silk shirt and veshti.'),
     'kerala_festive': ('wardrobe', 'Kerala festive wardrobe, such as a cream-and-gold sari or mundu.'),
-    'natural_pose': ('pose', 'A relaxed pose and natural expression, with the jewellery clearly visible.'),
+    'natural_pose': ('pose', 'Natural pose: relaxed, candid body language and a genuine expression, the jewellery clearly visible.'),
+}
+WORN_WISH_TEXT = {
+    'underwater': 'Underwater: a real underwater photograph; the model fully submerged in clear, sunlit water, hair and '
+                  'fabric floating, fine bubbles rising, caustic light rippling over the skin; serene, eyes open or '
+                  'gently closed, no mask or snorkel. The piece is worn correctly and stays crisp and fully visible.',
 }
 MODEL_WISH_GROUPS = {'wardrobe', 'pose'}
 # Provider canvases use multiples of 16. Each matches the final export ratio.

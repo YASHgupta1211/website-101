@@ -22,12 +22,14 @@ class StudioExportTests(unittest.TestCase):
         prompt = build_catalog_prompt(preferences)
         self.assertIn('seamless pure white (#FFFFFF)', prompt)
         self.assertIn('complete piece centred', prompt)
-        self.assertIn('original stones, settings and metal texture', prompt)
         self.assertIn('Product only: no people', prompt)
-        self.assertIn('Soft daylight and gentle shadows', prompt)
+        self.assertIn('- Light: Soft daylight', prompt)
         self.assertNotIn('Garden', prompt)
-        self.assertNotIn('underwater editorial', prompt)
-        self.assertIn('underwater editorial', build_catalog_prompt({**preferences, 'creative_direction': 'surprise'}))
+        self.assertNotIn('- Setting:', prompt)
+        self.assertNotIn('nderwater', prompt)
+        surprise = build_catalog_prompt({**preferences, 'creative_direction': 'surprise'})
+        self.assertIn('Underwater: a real underwater photograph', surprise)
+        self.assertIn('rippled pale sand', surprise)
 
     def test_photo_check_passes_orientation_cues_to_the_image_prompt(self):
         observation = Observation(decision='clear', identified_type='Earring',
@@ -45,7 +47,8 @@ class StudioExportTests(unittest.TestCase):
         prompt = build_catalog_prompt({'jewellery_type': 'Earring', 'shot_style': 'Studio',
                                        'visual_evidence': check['features']})
         self.assertIn(observation.visible_features, prompt)
-        self.assertIn('without mirroring or stretching', prompt)
+        self.assertIn('never stretch, mirror or simplify it', prompt)
+        self.assertIn('correct accidental rotation', prompt)
 
     def test_all_exports_request_matching_canvas_and_deliver_exact_png(self):
         with tempfile.TemporaryDirectory() as directory, patch('app.services.image_generation.OpenAI') as client, patch.dict('os.environ', OPENAI_API_KEY='fixture'):

@@ -13,7 +13,7 @@ import { WalletPage, PlansPage, PlansSection } from './WalletPage'
 import { AccountAccessNotice } from './AccountAccessNotice'
 import { StudioVerification } from './StudioVerification'
 import { localTestGuest, pilotEmailOnly } from './firebase'
-import { bridalGarden, pendantColours, payalLooks, photoComparisons, showcasePhotos } from './homeShowcase'
+import { bridalGarden, pendantColours, payalLooks, payalSource, photoComparisons, showcasePhotos } from './homeShowcase'
 import originalBridalGarden from './assets/home-showcase/original-bridal-garden.webp'
 import { PurchasePolicy, SupportLinks } from './Support'
 const BusinessPage = lazy(() => import('./BusinessPage').then(module => ({ default: module.BusinessPage })))
@@ -155,14 +155,14 @@ function HomeSlideshow() {
   }
 
   return (
-    <div className="home-slideshow" ref={slideshow} role="region" aria-labelledby="showcase-label" aria-roledescription="carousel"
+    <div className="home-slideshow" ref={slideshow} role="region" aria-label="AI-styled jewellery examples" aria-roledescription="carousel"
       onFocus={() => motion.current?.sync()} onBlur={() => queueMicrotask(() => motion.current?.sync())}
       onPointerEnter={event => { if (event.pointerType === 'mouse') { hovering.current = true; motion.current?.sync() } }}
       onPointerLeave={event => { if (event.pointerType === 'mouse') { hovering.current = false; motion.current?.sync() } }}>
       <div className="home-slide-viewport" ref={viewport} tabIndex={0} role="group" aria-label="Jewellery photos"
         onPointerDown={pauseAfterInteraction} onPointerUp={pauseAfterInteraction} onPointerCancel={pauseAfterInteraction} onWheel={pauseAfterInteraction}>
         <ul className="home-slide-track" ref={track}>
-          {[...showcasePhotos, ...showcasePhotos, ...showcasePhotos].map(({ src, preview, alt, position }, index) => {
+          {[...showcasePhotos, ...showcasePhotos, ...showcasePhotos].map(({ label, src, preview, alt, position }, index) => {
             const isCopy = index < showcasePhotos.length || index >= 2 * showcasePhotos.length
             const photo = (
               <img src={src} alt={isCopy ? '' : alt} style={{ objectPosition: position }} draggable={false}
@@ -174,13 +174,13 @@ function HomeSlideshow() {
             )
             return <li key={index} className="home-slide-image" aria-hidden={isCopy || undefined}
               onClick={event => centerPhoto(event.currentTarget)}>
-              {isCopy ? photo : <button type="button" className="home-slide-select" aria-label={`Center photo: ${alt}`}>{photo}</button>}
+              {isCopy ? photo : <button type="button" className="home-slide-select" aria-label={`Center photo: ${label}. ${alt}`}>{photo}</button>}
+              <span className="home-slide-label" aria-hidden="true">{label}</span>
             </li>
           })}
         </ul>
       </div>
       <div className="app-shell home-slide-controls">
-        <span id="showcase-label">Styling examples</span>
         <div>
           <button type="button" onClick={() => move(-1)} aria-label="Previous photo">←</button>
           <button type="button" onClick={() => move(1)} aria-label="Next photo">→</button>
@@ -228,14 +228,13 @@ function LandingPage() {
       <div className="app-shell landing-header"><SiteHeader /></div>
       <section className="home-hero" id="top" tabIndex={-1} aria-labelledby="home-heading">
         <div className="app-shell home-hero-intro">
-          <h1 id="home-heading">Your jewellery.<br /><em>A whole new look.</em></h1>
+          <h1 id="home-heading">Your jewellery.<br /><em>Studio look.</em></h1>
         </div>
         <HomeSlideshow />
-        <p className="app-shell home-hero-caption">Create studio-quality images in 3 simple steps.</p>
       </section>
       <div className="app-shell landing-sections">
       <section className="process-section" id="how-it-works" tabIndex={-1} aria-labelledby="process-heading">
-        <div className="process-heading"><p className="eyebrow">HOW IT WORKS</p><h2 id="process-heading">One photo. Three simple steps.</h2></div>
+        <div className="process-heading"><p className="eyebrow">HOW IT WORKS</p><h2 id="process-heading">Create studio-quality images in 3 simple steps.</h2></div>
         <ol className="process-cards">
           <li>
             <div className="process-visual">
@@ -249,7 +248,7 @@ function LandingPage() {
           <li className="process-look">
             <div className="process-copy">
               <span className="process-number" aria-hidden="true">02</span>
-              <div><h3>Choose your look</h3><p>Pick a style and background you love.</p></div>
+              <div><h3>Choose your looks</h3><p>Pick several looks at once and add an extra wish.</p></div>
             </div>
             <div className="process-visual process-choices">
               <div className="process-choice-art" aria-hidden="true" />
@@ -258,7 +257,7 @@ function LandingPage() {
                 <li>Traditional outfit</li>
                 <li>Garden background</li>
                 <li>Indian Bridal</li>
-                <li>Instagram Post · 1:1</li>
+                <li className="is-wish">+ Extra wish</li>
               </ul>
             </div>
           </li>
@@ -268,21 +267,22 @@ function LandingPage() {
             </div>
             <div className="process-copy">
               <span className="process-number" aria-hidden="true">03</span>
-              <div><h3>Create and download</h3><p>Check the details, then save your image.</p></div>
+              <div><h3>Download and share</h3><p>Download high-quality images and share them anywhere.</p></div>
             </div>
           </li>
         </ol>
         <div className="process-bottom"><a className="hero-cta" href="/studio">Try it with your photo</a></div>
       </section>
       <section className="explore-section example-pairs-section" id="gallery" tabIndex={-1} aria-labelledby="gallery-heading">
-        <div className="section-heading"><div><p className="eyebrow">Real examples</p><h2 id="gallery-heading">Your photo in, a catalog photo out.</h2></div><a className="hero-link" href="/studio">Try it with your photo</a></div>
-        <p className="reference-gallery-note">Each pair shows an everyday photo of a piece next to the image Jewel Studio made from it. The jewellery stays the same; only the setting changes. Results are AI-generated.</p>
+        <div className="section-heading"><div><h2 id="gallery-heading">Sample creations by our customers</h2></div><a className="hero-link" href="/studio">Try it with your photo</a></div>
         <div className="example-pair-grid">{photoComparisons.map(photo => (
-          <article className="example-pair" key={photo.title + photo.look}>
+          <article className={photo.results.length > 1 ? 'example-pair is-wide' : 'example-pair'} key={photo.title + photo.look}>
             <div className="example-pair-images">
               <figure className="example-pair-original"><img src={photo.original} alt={photo.originalAlt} loading="lazy" style={photo.originalPosition ? { objectPosition: photo.originalPosition } : undefined} /><figcaption>Your photo</figcaption></figure>
               <span className="example-pair-arrow" aria-hidden="true">→</span>
-              <figure className="example-pair-result"><img src={photo.result} alt={photo.resultAlt} loading="lazy" style={photo.resultPosition ? { objectPosition: photo.resultPosition } : undefined} /><figcaption>Jewel Studio</figcaption></figure>
+              {photo.results.map(result => (
+                <figure className="example-pair-result" key={result.src}><img src={result.src} alt={result.alt} loading="lazy" style={result.position ? { objectPosition: result.position } : undefined} /><figcaption>{result.label ?? 'Jewel Studio'}</figcaption></figure>
+              ))}
             </div>
             <h3>{photo.title}</h3>
             <p>{photo.look}</p>
@@ -290,12 +290,24 @@ function LandingPage() {
         ))}</div>
       </section>
       <section className="explore-section looks-section" aria-labelledby="looks-heading">
-        <div className="section-heading"><div><p className="eyebrow">Create like an artist</p><h2 id="looks-heading">One piece, many looks.</h2></div><a className="hero-link" href="/studio">Create your image</a></div>
-        <p className="reference-gallery-note">Choose the background, outfit and setting. Here is a silver payal styled three ways.</p>
-        <div className="looks-grid">{payalLooks.map(look => <figure key={look.label}>
-          <img src={look.src} alt={look.alt} loading="lazy" style={look.position ? { objectPosition: look.position } : undefined} />
-          <figcaption><span>{look.label}</span><span>{look.note}</span></figcaption>
-        </figure>)}</div>
+        <div className="section-heading"><div><h2 id="looks-heading">One photo. Many looks.</h2></div><a className="hero-link" href="/studio">Try it with your photo</a></div>
+        <p className="reference-gallery-note">Choose multiple backgrounds, outfits and settings. Here is a silver payal styled in three ways.</p>
+        <div className="looks-flow">
+          <figure className="looks-source"><img src={payalSource.src} alt={payalSource.alt} loading="lazy" /><figcaption>Uploaded photo</figcaption></figure>
+          <span className="looks-flow-arrow" aria-hidden="true">→</span>
+          <ul className="looks-grid" role="list" aria-label="Looks made from the uploaded photo">{payalLooks.map(look => <li key={look.label}><figure>
+            <img src={look.src} alt={look.alt} loading="lazy" />
+            <figcaption>
+              <span className="look-name">{look.label}</span>
+              <span className="look-detail">{look.detail}</span>
+              <span className="look-wish"><span>Extra wish</span>“{look.wish}”</span>
+            </figcaption>
+          </figure></li>)}</ul>
+        </div>
+        <aside className="extra-wishes gallery-wishes" aria-labelledby="gallery-wishes-title">
+          <div><p className="eyebrow">Create like an artist</p><h3 id="gallery-wishes-title">Extra wishes, in your own words</h3><p>Describe the outfit, colours, pose or setting you imagine, and Jewel Studio styles the shot around it. Each payal look above was made with one.</p></div>
+          <a className="hero-link" href="/studio">Try it in Studio</a>
+        </aside>
         <div className="colour-swap">
           <div className="colour-swap-images">{pendantColours.map(photo => <img key={photo.alt} src={photo.src} alt={photo.alt} loading="lazy" />)}</div>
           <div className="colour-swap-copy">
@@ -304,10 +316,6 @@ function LandingPage() {
             <p>A Ganesha pendant with plum silk, and a heart pendant with a teal sari. Choose colours that flatter your jewellery and appeal to your customers.</p>
           </div>
         </div>
-        <aside className="extra-wishes gallery-wishes" aria-labelledby="gallery-wishes-title">
-          <div><h3 id="gallery-wishes-title">Extra wishes</h3><p>Don’t forget to add an extra wish when creating your image. Describe the outfit, pose, or setting you have in mind.</p></div>
-          <a className="hero-link" href="/studio">Try it in Studio</a>
-        </aside>
       </section>
       <PlansSection />
       <section className="pilot-section" id="access" aria-labelledby="access-heading"><div><p className="eyebrow">EARLY ACCESS</p><h2 id="access-heading">Try your first photo</h2><p>Sign in to upload a jewellery photo and choose a look.</p></div><a className="hero-cta" href="/studio">Create image</a></section>

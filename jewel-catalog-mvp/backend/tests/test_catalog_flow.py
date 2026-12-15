@@ -114,8 +114,8 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             _, preferences = self.worker.get_job_data(job_id)
             self.assertEqual(preferences, {'model_type': 'Product only', 'background': background})
             prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text()
-            self.assertIn(f'- Background: {background}', prompt)
-            self.assertNotIn('MODEL AND STYLING:', prompt)
+            self.assertIn(f'- Setting: {background}: ', prompt)
+            self.assertNotIn('\nMODEL:\n', prompt)
             self.assertEqual((await self.client.get(f'/jobs/{job_id}')).json()['status'], 'mock_completed')
             self.assertEqual((await self.client.get(f'/jobs/{job_id}/result')).status_code, 409)
 
@@ -130,7 +130,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8')
             for value in preferences.values():
                 self.assertIn(value, prompt)
-            self.assertIn('MODEL AND STYLING:', prompt)
+            self.assertIn('\nMODEL:\n', prompt)
 
     async def test_age_bands_and_modern_outfit_reach_saved_prompt(self):
         for age in ('20-25', '25-30', '30-35', '35-40', '40-45', '45-50', '50-55', '55-60', '60+'):
@@ -146,47 +146,71 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             else:
                 prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8')
             self.assertIn('apparent age ' + age, prompt)
-            self.assertIn('Modern outfit', prompt)
+            self.assertIn('- Outfit: Modern: ', prompt)
         response = await self.submit({'preferences': json.dumps({'model_type': 'Female', 'age_range': '15-20'})})
         self.assertEqual(response.status_code, 422)
+
+    async def test_each_job_gets_its_own_art_direction(self):
+        from app.supabase_backend import get_files
+        preferences = {'model_type': 'Female', 'skin_tone': 'Deep', 'outfit': 'Traditional', 'background': 'Wedding'}
+        prompts = []
+        for _ in range(2):
+            response = await self.submit({'preferences': json.dumps(preferences)})
+            self.assertEqual(response.status_code, 202, response.text)
+            job_id = response.json()['job_id']
+            await self.run_job(job_id)
+            # The seed is added in the worker only; saved choices stay unchanged.
+            self.assertNotIn('variation_seed', self.worker.get_job_data(job_id)[1])
+            if hasattr(self, 'objects'):
+                files = get_files()
+                prompts.append(files.read(files.location(self.user.uid, job_id, 'prompt.txt')).decode())
+            else:
+                prompts.append((self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8'))
+        self.assertNotEqual(prompts[0], prompts[1])
+        for prompt in prompts:
+            self.assertIn('skin tone Deep', prompt)
+            self.assertIn('- Setting: Wedding: ', prompt)
+        forged = await self.submit({'preferences': json.dumps({**preferences, 'variation_seed': 'fixed'})})
+        self.assertEqual(forged.status_code, 422)
 
     async def test_presentation_briefs_are_distinct_and_compact(self):
         from app.services.prompt_builder import build_catalog_prompt
         briefs = {use: build_catalog_prompt({'model_type': 'Product only', 'use_case': use}) for use in ('Product catalog', 'Instagram post', 'WhatsApp sharing')}
-        self.assertIn('Neutral ivory seamless', briefs['Product catalog'])
-        self.assertIn('asymmetrical placement', briefs['Instagram post'])
+        self.assertIn('generous edge clearance', briefs['Product catalog'])
+        self.assertIn('asymmetric placement', briefs['Instagram post'])
         self.assertIn('thumbnail size', briefs['WhatsApp sharing'])
         for prompt in briefs.values():
-            self.assertIn('100mm macro', prompt)
-            self.assertIn('diffused key softbox', prompt)
-            self.assertIn('gemstone count/placement', prompt)
-            self.assertNotIn('MODEL AND STYLING:', prompt)
-            self.assertLess(len(prompt.split()), 300)
+            self.assertIn('PRODUCT (never change):', prompt)
+            self.assertIn('same counts, order, spacing', prompt)
+            self.assertIn('- Light and mood: ', prompt)
+            self.assertNotIn('\nMODEL:\n', prompt)
+            self.assertLess(len(prompt.split()), 260)
 
     async def test_model_framing_and_skin_override_every_destination(self):
         from app.services.prompt_builder import build_catalog_prompt
         for model in ('Female', 'Male'):
             for destination in ('Product catalog', 'Instagram post', 'WhatsApp sharing'):
                 prompt = build_catalog_prompt({'model_type': model, 'use_case': destination, 'skin_tone': 'Deep'})
-                self.assertIn('show the entire head and hair', prompt)
-                self.assertIn('WEARING REQUIRED:', prompt)
-                self.assertIn('Never hold, pinch, lift or present', prompt)
+                self.assertIn('\nMODEL:\n', prompt)
+                self.assertIn('never held, lifted or presented', prompt)
                 self.assertIn('through its existing bail', prompt)
-                self.assertIn('overrides tight framing', prompt)
+                self.assertIn('No other jewellery', prompt)
                 self.assertIn('skin tone Deep', prompt)
                 self.assertIn('no whitening', prompt)
-                self.assertIn('visible fine pores', prompt)
-                self.assertIn('45 degrees', prompt)
-                self.assertIn('relaxed shoulders', prompt)
-                self.assertIn('fine facial hair', prompt)
+                self.assertIn('visible pores', prompt)
+                self.assertIn('never through the face, hands or the piece', prompt)
                 self.assertIn('soft highlight roll-off', prompt)
-                self.assertIn('Do not invent a bridal jewellery set', prompt)
+                self.assertIn('- Pose: ', prompt)
+                # The old fixed full-head framing and sideways gaze are gone.
+                self.assertNotIn('entire head', prompt)
+                self.assertNotIn('off-camera gaze', prompt)
         modern = build_catalog_prompt({'model_type': 'Female', 'outfit': 'Modern'})
-        self.assertNotIn('Wardrobe: refined Indian festive textiles', modern)
+        self.assertIn('- Outfit: Modern: ', modern)
+        self.assertNotIn('- Outfit: Traditional', modern)
         product = build_catalog_prompt({'model_type': 'Product only'})
-        self.assertNotIn('FRAMING OVERRIDE:', product)
-        self.assertNotIn('WEARING REQUIRED:', product)
-        self.assertNotIn('Skin: lifelike', product)
+        self.assertNotIn('\nMODEL:\n', product)
+        self.assertNotIn('- Pose: ', product)
+        self.assertNotIn('Real skin', product)
 
     async def test_optional_wishes_are_saved_and_reach_prompt(self):
         from app.supabase_backend import get_files
@@ -202,7 +226,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             else:
                 prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8')
             self.assertIn('Bengali festive styling; soft light', prompt)
-            self.assertIn('Never override product fidelity', prompt)
+            self.assertIn('it never changes PRODUCT', prompt)
         for notes in ('x' * 401, ['invalid']):
             response = await self.submit({'preferences': json.dumps({'notes': notes})})
             self.assertEqual(response.status_code, 422)
@@ -315,8 +339,8 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         job_id = response.json()['job_id']
         await self.run_job(job_id)
         prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text()
-        self.assertIn('- Background: Minimal', prompt)
-        self.assertNotIn('MODEL AND STYLING:', prompt)
+        self.assertIn('- Setting: Minimal: ', prompt)
+        self.assertNotIn('\nMODEL:\n', prompt)
 
     async def test_anonymous_requests_are_denied(self):
         self.main.app.dependency_overrides.clear()
@@ -582,7 +606,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             preferences = self.worker.get_job_data(job_id)[1]
             self.assertEqual(preferences, {'model_type': 'Product only', 'use_case': use_case})
             from app.services.prompt_builder import build_catalog_prompt
-            self.assertIn('INTENDED USE: ' + use_case, build_catalog_prompt(preferences))
+            self.assertIn('- Use: ' + use_case, build_catalog_prompt(preferences))
             await self.run_job(job_id)
         invalid = await self.submit({'preferences': json.dumps({'use_case': 'unsupported destination'})})
         self.assertEqual(invalid.status_code, 422)
@@ -657,15 +681,16 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             await self.run_job(job['job_id'])
             prompts.append(files.read(files.location(self.user.uid, job['job_id'], 'prompt.txt')).decode())
         standard_prompt, surprise_prompt = prompts
-        self.assertIn('Clean studio product photograph', standard_prompt)
-        self.assertIn('Soft daylight and gentle shadows', standard_prompt)
+        self.assertIn('Studio product photograph', standard_prompt)
+        self.assertIn('- Light: Soft daylight', standard_prompt)
+        self.assertIn('- Setting: Minimal studio', standard_prompt)
         self.assertIn('Product only: no people', standard_prompt)
-        self.assertNotIn('SURPRISE ME', standard_prompt)
-        for detail in ('SURPRISE ME', 'underwater editorial', 'Adult Indian Female model', '40-50',
-                       'selected skin tone Deep', 'Correct placement: finger', 'Instagram Story',
-                       'FIDELITY FIRST', 'Keep the stones easy to see.'):
+        self.assertNotIn('Surprise me', standard_prompt)
+        for detail in ('Surprise me', 'model fully submerged', 'adult Indian Female model', '40-50',
+                       'skin tone Deep', 'ring finger (fourth finger)', 'Instagram Story',
+                       'PRODUCT (never change)', 'Keep the stones easy to see.', '- Light: Dramatic shadows'):
             self.assertIn(detail, surprise_prompt)
-        for guided_rule in ('Contemporary lifestyle portrait', '- Background: Luxury studio', 'Formal outfit', 'FRAMING OVERRIDE'):
+        for guided_rule in ('Contemporary fashion editorial', '- Setting: Luxury studio', '- Outfit: Formal', 'Light and mood'):
             self.assertNotIn(guided_rule, surprise_prompt)
         reopened = (await self.client.get('/batches/' + batch['batch_id'])).json()['jobs']
         self.assertTrue(all(job['status'] == 'mock_completed' for job in reopened))
@@ -712,7 +737,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 202, response.text)
         preferences = self.worker.get_job_data(response.json()['job_id'])[1]
         from app.services.prompt_builder import build_catalog_prompt
-        self.assertIn('SHOT TYPE: Product close-up', build_catalog_prompt(preferences))
+        self.assertIn('- Shot: Product close-up. Macro detail', build_catalog_prompt(preferences))
         self.assertNotIn('age_range', preferences)
         await self.run_job(response.json()['job_id'])
 

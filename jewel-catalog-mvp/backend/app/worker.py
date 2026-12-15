@@ -38,6 +38,9 @@ def process_saved_job(job):
     preferences = json.loads(job['preferences_json'])
     if not preferences:
         raise ValueError('Customer preferences are missing.')
+    # Server-side only (clients cannot send it): each job gets its own art direction,
+    # and a retried job rebuilds the same brief.
+    preferences['variation_seed'] = job_id
     files = get_files(generated=GENERATED_DIR)
     if job['generation_mode'] == 'mock':
         files.save_output(job['owner_id'], job_id, build_catalog_prompt(preferences).encode('utf-8'), mock=True)

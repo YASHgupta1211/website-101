@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { createElement } from 'react'
-import { renderToString } from 'react-dom/server'
 import { createServer } from 'vite'
 
 const outputDir = path.resolve(process.env.JEWEL_BUILD_OUTPUT_DIR || 'dist')
-const server = await createServer({ mode: 'production', server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
+const server = await createServer({ mode: 'production', cacheDir: 'node_modules/.vite-prerender', server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
 try {
   const { guides, productVideos, contentPaths, contentPath } = await server.ssrLoadModule('/src/content/productContent.ts')
   const { contentMetadata, siteOrigin } = await server.ssrLoadModule('/src/content/contentSeo.ts')
   const { MarketingPage } = await server.ssrLoadModule('/src/MarketingPages.tsx')
+  // Load React through Vite too, so the page and the renderer share one copy of React.
+  const { createElement, renderToString } = await server.ssrLoadModule('/scripts/prerender-react.ts')
   const titles = new Set()
   const footerLinks = ['/explore/', '/about/', '/privacy', '/refunds']
   for (const route of contentPaths) {

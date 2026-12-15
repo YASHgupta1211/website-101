@@ -87,6 +87,9 @@ def normalize_image_bytes(contents: bytes) -> bytes:
                 )
 
             img.load()
+            # Phone photos often store pixels sideways with an EXIF rotation flag.
+            # PNG drops that flag, so apply it now or the photo is stored and generated sideways.
+            img = ImageOps.exif_transpose(img)
 
             # Preserve transparency where possible.
             if img.mode in ("RGBA", "LA") or "transparency" in img.info:

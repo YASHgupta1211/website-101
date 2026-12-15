@@ -57,14 +57,56 @@ export function SiteHeader() {
   useEffect(() => { if (!user) setOpen(false) }, [user])
 
   useEffect(() => {
-    const updateSection = () => setActiveSection(window.location.hash || '#top')
+    const homeSections = ['#top', '#how-it-works', '#gallery', '#plans']
+    let frame = 0
+    let settleTimer = 0
+    let holding = false
+
+    // On the home page, underline the last section whose top has passed a line
+    // a third of the way down the screen, below the sticky header.
+    const followScroll = () => {
+      frame = 0
+      if (window.location.pathname !== '/') return
+      const headerBottom = document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0
+      const line = headerBottom + (window.innerHeight - headerBottom) / 3
+      let current = '#top'
+      for (const hash of homeSections) {
+        const section = document.getElementById(hash.slice(1))
+        if (section && section.getBoundingClientRect().top <= line) current = hash
+      }
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2
+      if (atBottom && document.getElementById('plans')) current = '#plans'
+      setActiveSection(current)
+    }
+    // Keep a clicked link underlined until its smooth scroll has settled.
+    const hold = (delay: number) => {
+      holding = true
+      window.clearTimeout(settleTimer)
+      settleTimer = window.setTimeout(() => { holding = false; followScroll() }, delay)
+    }
+    const onScroll = () => {
+      if (holding) hold(150)
+      else if (!frame) frame = requestAnimationFrame(followScroll)
+    }
+    const updateSection = () => {
+      setActiveSection(window.location.hash || '#top')
+      if (window.location.pathname === '/') hold(700)
+    }
+
     window.addEventListener('hashchange', updateSection)
     window.addEventListener('popstate', updateSection)
     window.addEventListener('jewel-section-change', updateSection)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll, { passive: true })
+    if (window.location.pathname === '/') hold(700)
     return () => {
       window.removeEventListener('hashchange', updateSection)
       window.removeEventListener('popstate', updateSection)
       window.removeEventListener('jewel-section-change', updateSection)
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      cancelAnimationFrame(frame)
+      window.clearTimeout(settleTimer)
     }
   }, [])
 

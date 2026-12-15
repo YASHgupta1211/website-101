@@ -12,8 +12,8 @@
    section. Include diffused key/fill/strip lighting, plausible gemstone optics,
    macro/portrait lens, aperture, ISO and shutter-speed cues. Camera settings are
    simulated visual instructions, not EXIF or a guarantee of product identity.
-   Model portraits require the full head/hair, ears, neck, shoulders and complete
-   jewellery in frame; this takes priority over destination-specific tight crops.
+   (Superseded 14 December 2026: the brief no longer forces full-head framing or a
+   fixed pose, gaze and lighting. See `docs/IMAGE_PROMPT.md`.)
    Preserve selected skin tone, pores and natural undertones. Use a 45-degree
    diffused key, weaker fill, flagged edge light and neutral white balance.
    Campaign direction adds relaxed three-quarter posing, subtle catalog smiles
@@ -31,7 +31,7 @@ Optional extra wishes are entered in a Save/Cancel dialog (400 characters).
 Clickable suggestions cover Bengali, Tamil and Kerala festive clothing, poses,
 and product backdrops. Notes are trimmed, validated, persisted with preferences
 and shown in review/history. They are quoted as styling data in the image prompt;
-product accuracy, adult-only models, wearing and full-head framing remain higher
+product accuracy, adult-only models, age, skin tone and wearing rules remain higher
 priority. Blank notes preserve the existing preference payload shape.
 
 Keep the existing `gpt-image-2.5-sunburst` model for initial precision-focused

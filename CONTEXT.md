@@ -1,11 +1,55 @@
 # Current Implementation Context
 
-Updated: 11 December 2026 (India time). Reviewed baseline: `18d06c2`
-(`Add bulk generation and studio reliability improvements`).
+Updated: 15 December 2026 (India time), on branch `launch-prep`. The latest
+session is summarised first. Older sections below are earlier history.
 
 Read [AGENTS.md](AGENTS.md) for development rules and
 [ARCHITECTURE.md](ARCHITECTURE.md) for system design. Paths below are relative to
 `jewel-catalog-mvp/` unless stated otherwise.
+
+## Latest Session (12-15 December 2026)
+
+Done and committed on `launch-prep`, after `0a6c9c6`:
+
+- **Image prompt rework:**
+  - `backend/app/services/prompt_builder.py` now builds one compact brief in priority order: exact product, then customer choices, then varied art direction, then model rules, then finish.
+  - The worker seeds the variation with the job ID, so every image gets its own light, pose, gaze, look and composition. Clients cannot set the seed.
+  - Backgrounds and outfits map to concrete scenes and garments. Rings go on the ring finger.
+  - Underwater and Surprise me produce bold concepts.
+  - Wish texts are in `services/preferences.py`. See `docs/IMAGE_PROMPT.md`.
+- **Upload orientation:** `services/uploads.py` applies the EXIF orientation flag, because WhatsApp photos arrive sideways. Tested in `tests/test_upload_orientation.py`.
+- **Home page** (`src/App.tsx`, `homeShowcase.ts`, `SiteChrome.tsx`, `styles.css`):
+  - hero "Your jewellery. Studio look." with 8 slides, one per jewellery type;
+  - new How it works copy;
+  - the nav underline follows the scrolled section;
+  - a "Sample creations by our customers" gallery with one merged ring card;
+  - a "One photo. Many looks." payal section: a raw upload, three AI looks and an extra-wishes callout.
+  - Image provenance is in `public/images/README.md`.
+- **Build fix:** prerendering loads React through Vite (`scripts/prerender-react.ts`). This fixed intermittent `useEffect` null errors.
+- **Local launcher:** `scripts/free_test.py` gained a `--web-port` option.
+
+Verification:
+
+- 223 backend tests pass, including the new `tests/test_prompt_variety.py`.
+- `npm run build` and `check:content` passed after the home-page work.
+- Headless browser checks covered widths from 320 to 1280px.
+- Real image quality with the new prompt has not been judged yet. The owner tests it.
+
+Working rules agreed:
+
+- Claude never makes billed image calls. The owner alone creates real images.
+- Local checks use `backend/.venv/Scripts/python.exe scripts/free_test.py --web-port 5173`, which runs mock generation with SQLite and the Auth emulator.
+- A public test link uses `scripts/temporary_share.py --real-images --premium-test`. It runs with live Supabase and real Firebase sign-in. Images are billed only when the owner generates them, and Premium test subscriptions are free. Nothing is running now; start it again when needed.
+
+Pending:
+
+1. **Live Supabase:** the 14 December real-image share start passed the launcher's table checks for 008-011 and 018. Still to do: apply 013 and confirm 012-017.
+2. Remove the live `local-test-owner` test rows.
+3. Optional: set up Firebase test phone numbers or the Blaze plan for phone sign-in.
+4. The Examples gallery's bridal-ring "after" image, from Gemini, carries a JEWEL STUDIO badge. Replace it or confirm it is acceptable.
+5. The owner evaluates real images made with the new prompt. Tune the lists in `prompt_builder.py` from that feedback.
+6. Cleanup: `src/assets/home-showcase/silver-payal*` and `showcase-2*` are no longer used.
+7. `.agents/` (local agent skills) is intentionally left uncommitted.
 
 ## Current Implementation Status
 
