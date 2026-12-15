@@ -20,7 +20,7 @@ const BusinessPage = lazy(() => import('./BusinessPage').then(module => ({ defau
 const Storefront = lazy(() => import('./Storefront').then(module => ({ default: module.Storefront })))
 function BusinessView() { return <Suspense fallback={<main className="app-shell"><p role="status">Opening your shop tools...</p><SiteFooter /></main>}><BusinessPage /></Suspense> }
 
-const SIGNED_IN_NAVIGATION_PATHS = new Set(['/', '/studio', '/studio/requests', '/wallet', '/privacy', '/refunds'])
+const SIGNED_IN_NAVIGATION_PATHS = new Set(['/', '/studio', '/studio/requests', '/studio/failed', '/wallet', '/privacy', '/refunds'])
 
 function routePath(pathname: string) {
   return pathname.replace(/\/+$/, '') || '/'
@@ -254,10 +254,10 @@ function LandingPage() {
               <div className="process-choice-art" aria-hidden="true" />
               <ul className="process-choice-tiles" role="list" aria-label="Example image choices">
                 <li>Female model</li>
-                <li>Traditional outfit</li>
-                <li>Garden background</li>
+                <li>Age 20-30</li>
                 <li>Indian Bridal</li>
-                <li className="is-wish">+ Extra wish</li>
+                <li>Catalogue 3:4</li>
+                <li className="is-wish">+ Extra wish: a palace garden</li>
               </ul>
             </div>
           </li>
@@ -347,8 +347,8 @@ export default function App() {
   const [path, setPath] = useState(() => routePath(window.location.pathname))
   const focusPageHeading = useRef(false)
   const signIn = path === '/signin'
-  const requests = path === '/studio/requests'
-  const studio = (localTestGuest && signIn) || requests || path === '/studio'
+  const historyList = path === '/studio/requests' ? 'creations' : path === '/studio/failed' ? 'failed' : undefined
+  const studio = (localTestGuest && signIn) || !!historyList || path === '/studio'
   const walletPage = path === '/wallet'
   const plansPage = path === '/plans'
   const admin = window.location.pathname === '/admin/leads'
@@ -392,8 +392,8 @@ export default function App() {
   }, [path])
 
   useEffect(() => {
-    document.title = walletPage ? 'Your wallet | Jewel Studio' : plansPage ? 'Credit plans | Jewel Studio' : requests ? 'Recent creations | Jewel Studio' : studio ? 'Create image | Jewel Studio' : 'Jewel Studio | Jewelry catalog photography'
-  }, [studio, requests, walletPage, plansPage])
+    document.title = walletPage ? 'Your wallet | Jewel Studio' : plansPage ? 'Credit plans | Jewel Studio' : historyList === 'failed' ? 'Failed requests | Jewel Studio' : historyList ? 'Recent creations | Jewel Studio' : studio ? 'Create image | Jewel Studio' : 'Jewel Studio | Jewelry catalog photography'
+  }, [studio, historyList, walletPage, plansPage])
   if (path === '/privacy') return <PrivacyPage />
   if (path === '/refunds') return <main className="app-shell"><SiteHeader /><PurchasePolicy /><SiteFooter /></main>
   if (shopPage) return <Suspense fallback={<main className="app-shell"><p role="status">Opening the shop...</p><SiteFooter /></main>}><Storefront /></Suspense>
@@ -413,5 +413,5 @@ export default function App() {
     {pilotEmailOnly ? <section className="panel auth-card"><h2>Image Studio is invite-only</h2><p>Sign in with the email address on your invitation or ask the pilot organizer for access.</p></section> : <StudioVerification key={user!.uid} />}
   </div><SiteFooter /></main>
   if (walletPage) return <WalletPage key={user!.uid} />
-  return studio ? <StudioPage key={user!.uid + ':' + path} requests={requests} /> : <LandingPage />
+  return studio ? <StudioPage key={user!.uid + ':' + path} list={historyList} /> : <LandingPage />
 }

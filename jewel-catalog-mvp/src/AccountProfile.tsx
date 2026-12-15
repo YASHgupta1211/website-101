@@ -105,7 +105,7 @@ export function AccountProfile({ picture }: { picture: string }) {
   function choosePicture(file?: File) {
     if (!file) return
     setPictureMessage(null); setChoice(null)
-    if (!['image/jpeg', 'image/png'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
       setPictureMessage({ text: 'Choose a JPG or PNG up to 5 MB.', error: true })
       return
     }
@@ -134,7 +134,7 @@ export function AccountProfile({ picture }: { picture: string }) {
             <button className="text-button" type="button" disabled={!!busy} onClick={() => void savePicture(choice)}>Save picture</button>
             <button className="text-button" type="button" disabled={!!busy} onClick={() => setChoice(null)}>Cancel</button>
           </> : <>
-            <label className="profile-picture-picker"><span>{profile?.avatar_version ? 'Change picture' : 'Add picture'}</span><input type="file" accept="image/jpeg,image/png" disabled={!!busy} onChange={event => { choosePicture(event.target.files?.[0]); event.target.value = '' }} /></label>
+            <label className="profile-picture-picker"><span>{profile?.avatar_version ? 'Change picture' : 'Add picture'}</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={!!busy} onChange={event => { choosePicture(event.target.files?.[0]); event.target.value = '' }} /></label>
             {profile?.avatar_version && <button className="text-button" type="button" disabled={!!busy} onClick={() => void savePicture(null)}>Remove</button>}
           </>}
         </div>}

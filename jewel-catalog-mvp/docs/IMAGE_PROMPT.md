@@ -41,13 +41,14 @@ Each brief has these sections. A lower one never overrides a higher one.
 
 | Customer choice | What the brief does |
 |---|---|
-| Lighting wish | Replaces the light-and-mood pick |
-| Setting wish | Replaces the background |
-| Underwater wish | Also removes the light, expression and hair picks |
-| Wardrobe wish | Replaces the outfit |
-| Natural pose wish | Replaces the expression pick |
+| Outfit idea (worn shots: Kerala, Tamil, Marathi, Bengali, Gujarati or Punjabi) | Replaces the outfit with that region's look, written separately for female and male models (`WARDROBE_LOOKS`) |
+| Lighting, setting, mood or pose wish (no longer offered; older saved requests only) | Still honoured when such a request is rebuilt: lighting replaces the light pick, setting the background, underwater also removes the light, expression and hair picks, and natural pose the expression pick |
+| No outfit chosen (the studio no longer asks) | An outfit is picked to suit the shot style: bridal for Indian Bridal; modern, fusion or formal for Modern Wear; traditional, modern or fusion for Lifestyle and Close-up |
+| No background chosen (optional in the studio) | A setting that suits the shot style is picked under ART DIRECTION, so a customer note can still override it; for example wedding, festive or garden sets for Indian Bridal, marble or silk for Flat Lay |
+| No model age chosen (optional; the studio offers 20-30, 30-40 and 40+) | One of those three bands is picked per image and marked "chosen for this image" |
 | White Background | Stays pure white. Setting wishes are dropped, and the light picks use white-studio options only |
-| Surprise me | Picks one bold concept (underwater, suspended in mid-air, still reflection, jaali light, colour block, glass and light, monsoon, desert wind, night city or floating flowers) and steers away from generic beach, garden or empty-studio scenes. A chosen setting wish becomes the concept |
+| Surprise me (the studio's mode: only the jewellery type and photo size) | Shot style `Surprise me`, always one image on its own. The brief keeps PRODUCT, the photo size, a placement-aware adult-model rule set ("IF A MODEL WEARS IT") and FINISH, and adds no seeded setting, outfit, model, light or pose lines. In a real run, the pre-generation photo check (the same single vision call) also writes a concept for this piece: worn or product-only, shot, setting, light and outfit. The concept is passed to the brief as quoted data. With no concept (mock runs, or an empty answer), the brief asks the image model to study the piece and decide these itself |
+| Surprise me on an older request with a shot style | Picks one bold concept (underwater, suspended in mid-air, still reflection, jaali light, colour block, glass and light, monsoon, desert wind, night city or floating flowers) and steers away from generic beach, garden or empty-studio scenes. A chosen setting wish becomes the concept |
 
 Worn poses are written for each placement so the piece stays large:
 

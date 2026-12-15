@@ -282,7 +282,9 @@ def job_history_item(row):
 def list_creation_history(
     user: AuthUser = Depends(require_verified_user),
     cursor: str | None = Query(None, min_length=1, max_length=512),
+    view: Literal['creations', 'failed'] = 'creations',
 ):
+    # "failed" lists only failed images; "creations" lists everything else. A cursor belongs to one view.
     before = None
     if cursor is not None:
         try:
@@ -298,7 +300,7 @@ def list_creation_history(
         except ValueError:
             raise HTTPException(400, 'Invalid creations page.') from None
     page_size = 24
-    rows = get_repository(DB_PATH).list_jobs_page(user.uid, page_size + 1, before)
+    rows = get_repository(DB_PATH).list_jobs_page(user.uid, page_size + 1, before, view)
     next_cursor = None
     if len(rows) > page_size:
         last = rows[page_size - 1]

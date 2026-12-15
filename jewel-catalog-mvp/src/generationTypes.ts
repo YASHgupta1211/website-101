@@ -1,19 +1,35 @@
 export type ModelType = 'Product only' | 'Female' | 'Male'
 export const WHITE_BACKGROUND_SHOT = 'White Background'
+// Surprise me: the seller gives only the jewellery type and photo size; keep in step with SURPRISE_SHOT in the backend.
+export const SURPRISE_SHOT = 'Surprise me'
+// Outfit ideas for worn shots; the backend's WARDROBE_LOOKS holds the full female and male wardrobe texts.
 export const WISH_GROUPS = [
-  ['Lighting', false, [['soft_daylight', 'Soft daylight'], ['dramatic_shadows', 'Dramatic shadows']]],
-  ['Setting', false, [['minimal_studio', 'Minimal studio'], ['underwater', 'Underwater scene']]],
-  ['Mood', false, [['clean_editorial', 'Clean editorial'], ['festive_campaign', 'Festive campaign']]],
-  ['Wardrobe', true, [['bengali_festive', 'Bengali festive'], ['tamil_festive', 'Tamil festive'], ['kerala_festive', 'Kerala festive']]],
-  ['Pose', true, [['natural_pose', 'Natural pose']]],
+  ['Outfit ideas', true, [['kerala_festive', 'Kerala'], ['tamil_festive', 'Tamil'], ['marathi_festive', 'Marathi'],
+    ['bengali_festive', 'Bengali'], ['gujarati_festive', 'Gujarati'], ['punjabi_festive', 'Punjabi']]],
 ] as const
 export type WishPreset = typeof WISH_GROUPS[number][2][number][0]
+// [female, male] outfit shown under each idea.
+export const OUTFIT_DETAILS: Record<WishPreset, [string, string]> = {
+  kerala_festive: ['Kasavu sari', 'Kasavu mundu'], tamil_festive: ['Kanjeevaram silk', 'Silk shirt & veshti'],
+  marathi_festive: ['Nauvari sari', 'Dhoti-kurta & pheta'], bengali_festive: ['Red-border sari', 'Panjabi & dhuti'],
+  gujarati_festive: ['Bandhani sari', 'Kediyu'], punjabi_festive: ['Phulkari suit', 'Kurta-pajama'],
+}
+// Ideas the studio offered before; older saved requests still show them.
+const PAST_WISHES: Record<string, string> = {
+  soft_daylight: 'Soft daylight', dramatic_shadows: 'Dramatic shadows', minimal_studio: 'Minimal studio',
+  underwater: 'Underwater scene', clean_editorial: 'Clean editorial', festive_campaign: 'Festive campaign', natural_pose: 'Natural pose',
+}
 
-export function applicableWishes(wishes: readonly WishPreset[], allowModel: boolean, fixedWhite = false) {
-  return WISH_GROUPS.flatMap(([group, modelOnly, ideas]) => {
+export function applicableWishes(wishes: readonly string[], allowModel: boolean) {
+  return WISH_GROUPS.flatMap(([, modelOnly, ideas]) => {
     const selected = ideas.find(([id]) => wishes.includes(id))
-    return selected && (!modelOnly || allowModel) && (!fixedWhite || group !== 'Setting') ? [selected] : []
+    return selected && (!modelOnly || allowModel) ? [selected] : []
   })
+}
+
+export function wishLabels(wishes: readonly string[], allowModel: boolean) {
+  return [...applicableWishes(wishes, allowModel).map(([, label]) => label + ' look'),
+    ...wishes.filter(id => Object.hasOwn(PAST_WISHES, id)).map(id => PAST_WISHES[id])]
 }
 
 export type Preferences = {
@@ -24,9 +40,9 @@ export type Preferences = {
   model_type: ModelType
   background?: string
   use_case?: string
-  age_range: string
-  skin_tone: string
-  outfit: string
+  age_range?: string
+  skin_tone?: string
+  outfit?: string
   notes?: string
   wish_presets?: WishPreset[]
   creative_direction?: 'guided' | 'surprise'
@@ -62,6 +78,13 @@ export function creationTitle(preferences: Preferences) {
   return creationDescription(preferences, fallbackStyle).join(' · ')
 }
 
+/** The shot name alone, used inside a card that already names the piece. */
+export function creationShot(preferences: Preferences) {
+  if (preferences.creative_direction === 'surprise') return SURPRISE_SHOT
+  const fallbackStyle = preferences.model_type === 'Product only' ? 'Product photo' : preferences.model_type + ' model'
+  return creationDescription(preferences, fallbackStyle)[1]
+}
+
 export function creationSpecs(preferences: Preferences) {
   const background = preferences.shot_style === WHITE_BACKGROUND_SHOT ? 'Pure white' : preferences.background
   return [preferences.export_preset || preferences.use_case,
@@ -78,6 +101,5 @@ export function creationDownloadName({ id, preferences }: Pick<SavedJob, 'id' | 
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
-  model_type: 'Product only', use_case: 'Product catalog', age_range: '20-25',
-  skin_tone: 'Choose for me', outfit: 'Traditional',
+  model_type: 'Product only', use_case: 'Product catalog',
 }

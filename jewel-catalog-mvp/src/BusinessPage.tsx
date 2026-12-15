@@ -104,7 +104,7 @@ function ShopDetailsForm({ shop }: { shop?: Shop }) {
   function choosePhoto(file?: File) {
     if (!file) return
     setNotice('')
-    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setPhotoError('Choose a JPG or PNG shop photo.')
       return
     }
@@ -205,7 +205,7 @@ function ShopDetailsForm({ shop }: { shop?: Shop }) {
       <div className="shop-photo-field">
         <label htmlFor="shop-photo-input">Shop photo <span>(optional)</span></label>
         <p id="shop-photo-help" className="field-help">Use your logo or a photo of your shop. It shows next to your shop name. JPG or PNG, up to 10 MB.</p>
-        <input id="shop-photo-input" type="file" accept="image/jpeg,image/png" aria-describedby="shop-photo-help"
+        <input id="shop-photo-input" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="shop-photo-help"
           onChange={event => { choosePhoto(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} />
         {photoChange && <p className="field-help">Selected: {photoChange.name}</p>}
         <div className="shop-photo-actions">

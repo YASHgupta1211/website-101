@@ -169,9 +169,13 @@ class SupabaseRepository:
     def list_jobs(self, owner_id, limit):
         return self.list_jobs_page(owner_id, limit, None)
 
-    def list_jobs_page(self, owner_id, limit, before):
+    def list_jobs_page(self, owner_id, limit, before, view=None):
         params = {'select': '*', 'owner_id': f'eq.{owner_id}', 'deleted_at': 'eq.0',
                   'order': 'created_at.desc,job_id.desc', 'limit': str(limit)}
+        if view == 'failed':
+            params['status'] = 'eq.failed'
+        elif view == 'creations':
+            params['status'] = 'neq.failed'
         if before is not None:
             # Quoted values keep a pagination cursor inside the PostgREST comparison.
             created_at, job_id = (json.dumps(value, ensure_ascii=False) for value in before)

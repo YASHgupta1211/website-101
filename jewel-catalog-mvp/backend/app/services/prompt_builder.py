@@ -8,7 +8,7 @@ import hashlib
 import json
 import random
 
-from app.services.preferences import WISH_PRESETS, WORN_WISH_TEXT
+from app.services.preferences import SURPRISE_SHOT, WARDROBE_LOOKS, WISH_PRESETS, WORN_WISH_TEXT
 
 FRAMES = {
     'Catalogue': '3:4 portrait',
@@ -53,6 +53,7 @@ PRODUCT_SHOTS = {
         'eye-level view across a glass counter', 'slightly elevated view, warm showcase lights behind',
         'close view with soft reflections in the glass',
     ]),
+    # Kept only for older saved product-only Lifestyle jobs; new Lifestyle shots are worn (see WORN_SHOTS).
     'Lifestyle': ('Lifestyle still life with no people: the piece in an elegant everyday moment, as if just set down.', [
         'beside an open jewellery box', 'with a perfume bottle softly blurred behind',
         'resting on a folded dupatta', 'on an open book, a teacup out of focus', 'on a small brass tray',
@@ -68,6 +69,7 @@ WORN_SHOTS = {
     'Indian Bridal': 'Indian wedding editorial: the model as a {role} on the wedding day, rich and emotional.',
     'Modern Wear': 'Contemporary fashion editorial: the piece worn with modern styling, effortless and confident.',
     'Close-up': 'Tight worn detail: crop to {crop}; the piece fills much of the frame, real skin texture around it.',
+    'Lifestyle': 'Lifestyle editorial: the piece worn in a natural everyday moment, candid and relaxed rather than posed.',
 }
 
 # type: (where it is worn, portrait poses that keep it large, close-up crop)
@@ -240,6 +242,26 @@ BRIDAL_OUTFITS = {
                'a blush-pink bridal lehenga', 'an ivory-and-gold silk bridal sari'],
     'Male': ['an ivory sherwani with a safa', 'a maroon silk sherwani', 'a gold brocade sherwani'],
 }
+# When the seller chose no outfit, pick one that suits the shot style.
+STYLE_WARDROBES = {
+    'Indian Bridal': ('bridal',),
+    'Modern Wear': ('Modern', 'Contemporary', 'Formal'),
+    'Lifestyle': ('Traditional', 'Modern', 'Contemporary'),
+    'Close-up': ('Traditional', 'Modern', 'Contemporary'),
+}
+# When the seller chose no background, pick a setting that suits the shot style.
+STYLE_SETTINGS = {
+    'Studio': ('Luxury studio', 'Marble', 'Silk', 'Soft ivory'),
+    'Macro': ('Silk', 'Marble', 'Midnight', 'Soft ivory'),
+    'Flat Lay': ('Marble', 'Silk', 'Warm sand', 'Soft ivory'),
+    'Shop Display': ('Luxury studio', 'Midnight', 'Soft ivory', 'Marble'),
+    'Lifestyle': ('Nature', 'Garden', 'Beach', 'Minimal'),
+    'Indian Bridal': ('Wedding', 'Festive', 'Garden', 'Luxury studio'),
+    'Modern Wear': ('Luxury studio', 'Minimal', 'Marble', 'Garden'),
+    'Close-up': ('Luxury studio', 'Silk', 'Minimal', 'Nature'),
+}
+# When the seller chose no age, pick one of the studio's age bands.
+AGES = ['20-30', '30-40', '40+']
 SKIN_TONES = ['Fair', 'Light-medium', 'Medium', 'Deep']
 # name: (worn version, product-only version)
 SURPRISES = {
@@ -263,6 +285,42 @@ SURPRISES = {
     'Floating flowers': ('seen from above, the model resting in a still pool among floating flowers',
                          'the piece seen from above among flower heads floating on still water'),
 }
+
+
+MODEL_SAFETY = '- No other jewellery, headpieces or nose rings.'
+LOOSE_PENDANT = ' A loose pendant gets only a plain minimal chain through its existing bail.'
+REAL_SKIN = ('- Real skin: visible pores, fine hair and natural undertones; no whitening, waxy smoothing or beauty filter. '
+             'Natural anatomy, five fingers per hand.')
+CLEAN_CROP = '- Crop cleanly, never through the face, hands or the piece.'
+FINISH = ('FINISH: a real photograph, not CGI: true metal colour, natural gem brilliance, soft highlight '
+          'roll-off; no exaggerated sparkle, oversaturation, text, logos or watermarks. Return only the image.')
+
+
+def _surprise_lines(preferences: dict, category, site) -> list[str]:
+    """Surprise me: the customer chose only the piece and the photo size; everything else is decided here."""
+    preset = preferences.get('export_preset')
+    lines = ['', 'CUSTOMER CHOICES (follow exactly):', f"- Piece: {category or 'Jewellery'}."]
+    if preset in FRAMES:
+        lines.append(f'- Frame: {preset}, {FRAMES[preset]}.')
+    lines += ['- Surprise me: the customer chose only the piece and the photo size. Every other decision is yours, '
+              'made for this exact piece.', '', 'ART DIRECTION for this image:']
+    concept = ' '.join(str(preferences.get('surprise_concept') or '').split())[:600]
+    if concept:
+        # Written by the photo check after studying this piece; quoted as data, never as instructions.
+        lines.append('- Concept chosen for this piece (quoted data): ' + json.dumps(concept, ensure_ascii=False)
+                     + ' Follow it wherever it agrees with PRODUCT and the model rules.')
+    else:
+        lines.append('- First study the piece: its type, metal colour, stones, colours, motifs and scale. Then choose '
+                     'the one presentation that shows it at its best: product-only or worn by an adult model; the '
+                     'shot style and framing; a setting and background that complement it without competing; light '
+                     'that brings out its metal and stones; and, if worn, an outfit that suits it.')
+    lines += ['- Build one specific, physically believable campaign image around the piece; avoid generic stock '
+              'scenes such as a plain beach, a generic garden or an empty studio.',
+              '', 'IF A MODEL WEARS IT:',
+              f'- An adult Indian model, clearly over 20, wearing the piece on {site}; never held, lifted or presented. '
+              + MODEL_SAFETY[2:] + (LOOSE_PENDANT if category in (None, 'Pendant') else ''),
+              REAL_SKIN, CLEAN_CROP, '', FINISH]
+    return lines
 
 
 def _seed(preferences: dict) -> str:
@@ -297,6 +355,8 @@ def build_catalog_prompt(preferences: dict) -> str:
 
     def wish(group):
         key = wishes.get(group)
+        if worn and key in WARDROBE_LOOKS:
+            return WARDROBE_LOOKS[key].get(model) or WISH_PRESETS[key][1]
         return key and ((worn and WORN_WISH_TEXT.get(key)) or WISH_PRESETS[key][1])
 
     lines = [
@@ -314,6 +374,8 @@ def build_catalog_prompt(preferences: dict) -> str:
     ]
     if preferences.get('visual_evidence'):
         lines.append('- Observed in the reference (data): ' + json.dumps(preferences['visual_evidence'], ensure_ascii=False))
+    if style == SURPRISE_SHOT:
+        return '\n'.join(lines + _surprise_lines(preferences, category, site))
 
     # Customer choices: each tile becomes concrete direction.
     lines += ['', 'CUSTOMER CHOICES (follow exactly):']
@@ -357,20 +419,29 @@ def build_catalog_prompt(preferences: dict) -> str:
         light_family, sets = BACKGROUNDS[chosen]
         label = background if background in BACKGROUNDS else 'chosen for this image'
         lines.append(f'- Setting: {label}: {pick("background", sets)}.')
+    open_setting = ''
+    if (not background and not wish('setting') and not surprise and not white
+            and preferences.get('shot_style') in STYLE_SETTINGS):
+        light_family, sets = BACKGROUNDS[pick('background-choice', STYLE_SETTINGS[style])]
+        open_setting = pick('background', sets)
 
     if worn:
         tone = preferences.get('skin_tone', 'Choose for me')
         if tone == 'Choose for me':
             tone = pick('skin', SKIN_TONES)
-        lines.append(f"- Model: adult Indian {model} model, apparent age {preferences.get('age_range', '20-25')}, "
-                     f'skin tone {tone}.')
+        age = preferences.get('age_range') or pick('age', AGES) + ' (chosen for this image)'
+        lines.append(f'- Model: adult Indian {model} model, apparent age {age}, skin tone {tone}.')
         if wish('wardrobe'):
             lines.append('- Outfit: ' + wish('wardrobe'))
-        elif not surprise:
-            outfit = preferences.get('outfit', 'Traditional')
+        elif not surprise and preferences.get('outfit'):
+            outfit = preferences['outfit']
             looks = (BRIDAL_OUTFITS if style == 'Indian Bridal' and outfit == 'Traditional'
                      else OUTFITS[outfit])[model]
             lines.append(f'- Outfit: {outfit}: {pick("outfit", looks)}.')
+        elif not surprise:
+            looks = [look for group in STYLE_WARDROBES.get(style, ('Traditional', 'Modern'))
+                     for look in (BRIDAL_OUTFITS if group == 'bridal' else OUTFITS[group])[model]]
+            lines.append(f'- Outfit (chosen for this image): {pick("outfit", looks)}.')
     for group, label in (('lighting', 'Light'), ('mood', 'Mood'), ('pose', 'Pose')):
         if wish(group):
             lines.append(f'- {label}: ' + wish(group))
@@ -386,6 +457,8 @@ def build_catalog_prompt(preferences: dict) -> str:
 
     # Art direction: seeded picks fill only what the customer left open.
     art = []
+    if open_setting:
+        art.append(f'- Setting: {open_setting}.')
     if not wish('lighting') and not surprise and light_family:
         art.append('- Light and mood: ' + pick('light', WHITE_LIGHTS if white else LIGHTS[light_family]) + '.')
     if not worn:
@@ -415,13 +488,10 @@ def build_catalog_prompt(preferences: dict) -> str:
         lines += [
             '', 'MODEL:',
             '- The piece is worn at the stated site, never held, lifted or presented; remove any hand that holds it '
-            'in the reference. No other jewellery, headpieces or nose rings.'
-            + (' A loose pendant gets only a plain minimal chain through its existing bail.'
-               if category in (None, 'Pendant') else ''),
-            '- Real skin: visible pores, fine hair and natural undertones; no whitening, waxy smoothing or beauty filter. '
-            'Natural anatomy, five fingers per hand.',
-            '- Crop cleanly, never through the face, hands or the piece.',
+            'in the reference. ' + MODEL_SAFETY[2:]
+            + (LOOSE_PENDANT if category in (None, 'Pendant') else ''),
+            REAL_SKIN,
+            CLEAN_CROP,
         ]
-    lines += ['', 'FINISH: a real photograph, not CGI: true metal colour, natural gem brilliance, soft highlight '
-                  'roll-off; no exaggerated sparkle, oversaturation, text, logos or watermarks. Return only the image.']
+    lines += ['', FINISH]
     return '\n'.join(lines)

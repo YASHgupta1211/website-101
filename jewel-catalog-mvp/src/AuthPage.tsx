@@ -70,7 +70,7 @@ export function AuthPage() {
     return () => clearTimeout(timer)
   }, [cooldown])
   useEffect(() => {
-    if (verified && !emailLink && !['/studio', '/studio/requests', '/wallet'].includes(window.location.pathname.replace(/\/+$/, '')) && !window.location.pathname.startsWith('/business') && window.location.pathname !== '/admin/leads') window.location.replace('/studio')
+    if (verified && !emailLink && !['/studio', '/studio/requests', '/studio/failed', '/wallet'].includes(window.location.pathname.replace(/\/+$/, '')) && !window.location.pathname.startsWith('/business') && window.location.pathname !== '/admin/leads') window.location.replace('/studio')
   }, [verified, emailLink])
 
   async function action(task: () => Promise<void>) {

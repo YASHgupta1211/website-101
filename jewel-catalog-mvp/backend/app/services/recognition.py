@@ -20,6 +20,11 @@ class Observation(BaseModel):
     visible_features: str
 
 
+class SurpriseObservation(Observation):
+    # Surprise me only: the art direction chosen for this piece, in the same single check.
+    concept: str
+
+
 PHOTO_GUIDANCE = {
     'blur': 'The details are out of focus. Retake the photo in good light and tap the jewellery to focus.',
     'obscured': 'Part of the piece is hidden or cropped. Lay it flat and include the whole piece and its attachment.',
@@ -40,7 +45,16 @@ Never infer exact physical measurements or request them. Describe only visible g
 proportions, settings and distinguishing details. Choose a specific issue when uncertain."""
 
 
-def inspect_photo(path, category):
+SURPRISE_INSTRUCTIONS = """
+The seller chose Surprise me: they picked only the jewellery type and the photo size. When the photo is
+clear, also write concept: one campaign idea of at most 60 words that best enhances this exact piece.
+Decide product-only or worn by an adult Indian model; the shot style and framing; a setting and background
+that complement its metal, stones, colours and scale without competing; the light; and, if worn, an outfit
+that suits it. Be specific and physically believable, and avoid generic stock scenes. Never change, add or
+remove jewellery. Leave concept empty when the photo is not clear."""
+
+
+def inspect_photo(path, category, surprise=False):
     with Image.open(path) as original:
         image = original.convert('RGBA')
         image.thumbnail((1536, 1536))
@@ -51,8 +65,8 @@ def inspect_photo(path, category):
     encoded = base64.b64encode(data.getvalue()).decode('ascii')
     client = OpenAI(timeout=35, max_retries=0)
     result = client.chat.completions.parse(
-        model=os.getenv('VISION_MODEL', 'gpt-4.1-mini'), response_format=Observation,
-        messages=[{'role': 'system', 'content': INSTRUCTIONS},
+        model=os.getenv('VISION_MODEL', 'gpt-4.1-mini'), response_format=SurpriseObservation if surprise else Observation,
+        messages=[{'role': 'system', 'content': INSTRUCTIONS + (SURPRISE_INSTRUCTIONS if surprise else '')},
                   {'role': 'user', 'content': [
                       {'type': 'text', 'text': f'Seller selected {category}.'},
                       {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + encoded}},
@@ -66,10 +80,14 @@ def inspect_photo(path, category):
             return {'decision': 'mismatch' if observation.identified_type else 'uncertain'}
         if not observation.visible_features.strip():
             return {'decision': 'uncertain'}
-    return {'decision': observation.decision, 'features': observation.visible_features.strip()[:800]}
+    outcome = {'decision': observation.decision, 'features': observation.visible_features.strip()[:800]}
+    concept = ' '.join(getattr(observation, 'concept', '').split())[:600]
+    if observation.decision == 'clear' and concept:
+        outcome['concept'] = concept
+    return outcome
 
 
-def source_check(repository, job, path, category):
+def source_check(repository, job, path, category, surprise=False):
     # Compare-and-set on all sibling rows before contacting the provider. A lost
     # response or crashed worker must never authorise an unchecked image edit.
     deadline = time.monotonic() + 50
@@ -81,7 +99,7 @@ def source_check(repository, job, path, category):
             if not repository.change_photo_check(job, None, marker):
                 continue
             try:
-                outcome = inspect_photo(path, category)
+                outcome = inspect_photo(path, category, surprise)
             except RateLimitError:
                 repository.change_photo_check(job, marker, None)
                 raise

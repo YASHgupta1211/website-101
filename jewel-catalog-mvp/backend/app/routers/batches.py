@@ -16,7 +16,7 @@ from app.job_dispatch import notify_saved_job
 from app.job_policy import PilotLimits
 from app.persistence import get_repository
 from app.request_limits import require_generation_upload
-from app.services.preferences import CatalogPreferences
+from app.services.preferences import SURPRISE_SHOT, CatalogPreferences
 from app.services.uploads import normalize_image
 from app.job_status import progress
 from app.supabase_backend import get_files
@@ -35,6 +35,8 @@ class PhotoBrief(BaseModel):
                 raise ValueError('Choose one product per studio request.')
             if len({item.shot_style for item in self.outputs}) != len(self.outputs):
                 raise ValueError('Choose each shot style once.')
+            if len(self.outputs) > 1 and any(item.shot_style == SURPRISE_SHOT for item in self.outputs):
+                raise ValueError('Surprise me creates one image on its own.')
             return self
         if len({(item.model_type, item.shot_type) for item in self.outputs}) != len(self.outputs):
             raise ValueError('Choose each output type once per photo.')

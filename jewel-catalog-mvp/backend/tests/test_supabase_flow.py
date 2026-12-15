@@ -108,8 +108,8 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
     def seed_creations(self, records):
         self.tables['jobs'].extend({
             'job_id': job_id, 'owner_id': owner, 'deleted_at': deleted, 'created_at': created,
-            'status': 'completed', 'filename': 'Jewelry photo', 'image_path': '', 'preferences_json': '{}',
-        } for job_id, owner, deleted, created in records)
+            'status': status[0] if status else 'completed', 'filename': 'Jewelry photo', 'image_path': '', 'preferences_json': '{}',
+        } for job_id, owner, deleted, created, *status in records)
 
     def handle_request(self, request):
         self.calls.append(request)
@@ -152,6 +152,8 @@ class SupabaseFlowTests(local_tests.CatalogFlowTests):
             actual = row.get(key)
             if value.startswith('not.in.'):
                 return actual not in value.removeprefix('not.in.').strip('()').split(',')
+            if value.startswith('neq.'):
+                return str(actual) != value.removeprefix('neq.')
             if value.startswith('gt.'):
                 return actual is not None and actual > int(value[3:])
             if value.startswith('lt.'):

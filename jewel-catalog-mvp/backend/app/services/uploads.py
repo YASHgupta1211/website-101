@@ -7,10 +7,13 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_FILE_SIZE = 5 * 1024 * 1024
 MAX_SHOP_PHOTO_SIZE = 10 * 1024 * 1024
+# WebP is accepted quietly; customer-facing messages still say JPG or PNG.
+UPLOAD_TYPES = ('image/jpeg', 'image/png', 'image/webp')
+UPLOAD_FORMATS = ('JPEG', 'PNG', 'WEBP')
 
 
 async def normalize_shop_photo(image: UploadFile) -> bytes:
-    if image.content_type not in ('image/jpeg', 'image/png'):
+    if image.content_type not in UPLOAD_TYPES:
         raise HTTPException(400, 'Choose a JPG or PNG shop photo.')
     contents = await image.read(MAX_SHOP_PHOTO_SIZE + 1)
     if len(contents) > MAX_SHOP_PHOTO_SIZE:
@@ -19,7 +22,7 @@ async def normalize_shop_photo(image: UploadFile) -> bytes:
 
 
 async def normalize_profile_picture(image: UploadFile) -> bytes:
-    if image.content_type not in ('image/jpeg', 'image/png'):
+    if image.content_type not in UPLOAD_TYPES:
         raise HTTPException(400, 'Choose a JPG or PNG profile picture.')
     contents = await image.read(MAX_FILE_SIZE + 1)
     if len(contents) > MAX_FILE_SIZE:
@@ -30,7 +33,7 @@ async def normalize_profile_picture(image: UploadFile) -> bytes:
 def _square_thumbnail(contents: bytes, label: str, output_format: str) -> bytes:
     try:
         with Image.open(BytesIO(contents)) as image:
-            if image.format not in ('JPEG', 'PNG'):
+            if image.format not in UPLOAD_FORMATS:
                 raise HTTPException(400, f'Choose a JPG or PNG {label}.')
             if image.width * image.height > 25_000_000:
                 raise HTTPException(413, f'This {label} is too large in pixels.')
@@ -49,7 +52,7 @@ def _square_thumbnail(contents: bytes, label: str, output_format: str) -> bytes:
 
 async def normalize_image(image: UploadFile) -> bytes:
     # 1. Check the declared content type.
-    if image.content_type not in ("image/jpeg", "image/png"):
+    if image.content_type not in UPLOAD_TYPES:
         raise HTTPException(
             status_code=400,
             detail="Please upload a JPG or PNG image.",
@@ -74,7 +77,7 @@ def normalize_image_bytes(contents: bytes) -> bytes:
     # 3. Verify that the uploaded bytes contain a valid image.
     try:
         with Image.open(BytesIO(contents)) as img:
-            if img.format not in ("JPEG", "PNG"):
+            if img.format not in UPLOAD_FORMATS:
                 raise HTTPException(status_code=400, detail="Please upload a JPG or PNG image.")
             img.verify()
 

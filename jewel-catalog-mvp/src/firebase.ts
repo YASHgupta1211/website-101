@@ -1,5 +1,5 @@
 ﻿import { initializeApp } from 'firebase/app'
-import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth'
+import { connectAuthEmulator, getAuth, sendSignInLinkToEmail, signInWithEmailLink, type Auth } from 'firebase/auth'
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -49,6 +49,31 @@ export async function emulatorEmailLink(email: string): Promise<string> {
   const url = new URL('/signin', window.location.origin)
   url.search = new URLSearchParams({ mode: 'signIn', apiKey: config.apiKey, oobCode: code }).toString()
   return url.toString()
+}
+
+// Development only: free_test.py seeds this fictional emulator account and the site signs into it,
+// so local testing skips the sign-in screen. Production builds replace import.meta.env.DEV with
+// false, so this whole block is removed from them.
+export const localAutoSignIn = import.meta.env.DEV && authEmulatorMode && config.projectId === 'demo-jewel-free-test'
+  && !localTestGuest && import.meta.env.VITE_LOCAL_AUTO_SIGNIN === 'true'
+const pausedKey = 'jewel-local-auto-signin-paused'
+
+// After a deliberate sign-out, stay signed out in this tab so the sign-in screen can still be tested.
+export function pauseLocalAutoSignIn(paused: boolean) {
+  if (!import.meta.env.DEV || !localAutoSignIn) return
+  if (paused) sessionStorage.setItem(pausedKey, '1')
+  else sessionStorage.removeItem(pausedKey)
+}
+
+export async function signInLocalDevAccount(): Promise<boolean> {
+  if (!import.meta.env.DEV || !localAutoSignIn || !firebaseAuth || sessionStorage.getItem(pausedKey)) return false
+  // Keep in step with DEV_EMAIL in scripts/free_test.py.
+  const email = 'dev-owner@example.invalid'
+  await sendSignInLinkToEmail(firebaseAuth, email, { url: window.location.origin + '/signin', handleCodeInApp: true })
+  const link = await emulatorEmailLink(email)
+  if (!link) return false
+  await signInWithEmailLink(firebaseAuth, email, link)
+  return true
 }
 
 export function configuredAuth(): Auth {

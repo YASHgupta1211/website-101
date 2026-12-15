@@ -20,9 +20,10 @@ export const styles = [
   ['Indian Bridal', 'Traditional bridal portrait'],
   ['Modern Wear', 'Contemporary styling'],
   ['Close-up', 'Detail worn on a model'],
-  ['Lifestyle', 'Jewellery in an everyday setting'],
+  ['Lifestyle', 'Worn in an everyday moment'],
 ] as const
-export const worn = (style: string) => ['Indian Bridal', 'Modern Wear', 'Close-up'].includes(style)
+// Shots that show the jewellery on a model; keep in step with WORN_STYLES in backend/app/services/preferences.py.
+export const worn = (style: string) => ['Indian Bridal', 'Modern Wear', 'Close-up', 'Lifestyle'].includes(style)
 export const sizes = [
   ['Catalogue', '3:4', '1080 × 1440'],
   ['Instagram Post', '1:1', '1080 × 1080'],
@@ -31,8 +32,8 @@ export const sizes = [
   ['WhatsApp Catalog', '1:1', '1024 × 1024'],
 ]
 export const skinTones = ['Fair', 'Medium', 'Deep']
-export const backgrounds = ['Luxury studio', 'Wedding', 'Festive', 'Nature', 'Garden', 'Beach', 'Marble', 'Silk']
-const colours = ['#847c6b', '#dcb4ac', '#a54847', '#687b54', '#9fae83', '#97c1c4', '#d9d5ce', '#ddcbbf']
+export const backgrounds = ['Luxury studio', 'Wedding', 'Festive', 'Nature']
+const colours = ['#847c6b', '#dcb4ac', '#a54847', '#687b54']
 
 function Tile({ name, detail, selected, toggle, children }: {
   name: string; detail?: string; selected: boolean; toggle: () => void; children?: ReactNode
@@ -43,21 +44,23 @@ function Tile({ name, detail, selected, toggle, children }: {
   </button>
 }
 
-export function ProductTiles({ value, select }: { value: string; select: (type: string) => void }) {
-  return <fieldset className="tile-group"><legend><span className="generation-step">02</span>What are you photographing?</legend>
+export function ProductTiles({ value, select, prompt }: { value: string; select: (type: string) => void; prompt?: string }) {
+  return <fieldset id="step-category" className={'tile-group' + (prompt ? ' needs-choice' : '')}><legend><span className="generation-step">02</span>What are you photographing?</legend>
+    {prompt && <p className="step-prompt" role="status">{prompt}</p>}
     <div className="tile-grid piece-tiles">{jewellery.map(([name, detail, path]) =>
       <Tile key={name} name={name} detail={detail} selected={value === name} toggle={() => select(name)}>
         <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
       </Tile>)}</div></fieldset>
 }
 
-export function ShotTiles({ selected, summary, availableCredits, whiteBackgroundAvailable, toggle }: {
-  selected: string[]; summary: string; availableCredits?: number; whiteBackgroundAvailable: boolean; toggle: (style: string) => void
+export function ShotTiles({ selected, summary, availableCredits, whiteBackgroundAvailable, toggle, prompt }: {
+  selected: string[]; summary: string; availableCredits?: number; whiteBackgroundAvailable: boolean; toggle: (style: string) => void; prompt?: string
 }) {
   const shots = styles.map(([name, detail]) => name === 'Studio' && whiteBackgroundAvailable && !selected.includes('Studio')
     ? [WHITE_BACKGROUND_SHOT, 'Full jewellery detail on pure white'] as const : [name, detail] as const)
-  return <fieldset className="tile-group"><legend><span className="generation-step">03</span>Choose your shots</legend>
+  return <fieldset id="step-shots" className={'tile-group' + (prompt ? ' needs-choice' : '')}><legend><span className="generation-step">03</span>Choose your shots</legend>
     <p>Choose one or more looks. Each shot creates one image.</p>
+    {prompt && <p className="step-prompt" role="status">{prompt}</p>}
     <div className="tile-grid shot-tiles">{shots.map(([name, detail], index) =>
       <Tile key={name} name={name} detail={detail} selected={selected.includes(name)} toggle={() => toggle(name)}>
         <span aria-hidden="true" className={'shot-photo ' + (name === WHITE_BACKGROUND_SHOT ? 'shot-white-background' : 'shot-' + index)} />
@@ -69,28 +72,35 @@ export function ShotTiles({ selected, summary, availableCredits, whiteBackground
   </fieldset>
 }
 
-function Choices({ label, options, value, change, disabled = false }: { disabled?: boolean; label: string; options: string[]; value: string; change: (value: string) => void }) {
-  return <fieldset disabled={disabled} className="tile-group compact-tiles"><legend>{label}</legend><div>{options.map(option =>
-    <Tile key={option} name={option} selected={value === option} toggle={() => change(option)} />)}</div></fieldset>
-}
-
-export function DirectionTiles({ values, patch, model, choosesLook, fixedWhite, present }: {
-  values: Preferences; patch: (changes: Partial<Preferences>) => void; model: boolean; choosesLook: boolean; fixedWhite: boolean; present: (type: Preferences['model_type']) => void
+// Optional choices clear when their selected tile is clicked again; the prompt then picks a suitable value per image.
+function Choices({ label, options, value, change, disabled = false, optional = false }: {
+  disabled?: boolean; optional?: boolean; label: string; options: string[]; value?: string; change: (value: string | undefined) => void
 }) {
+  return <fieldset disabled={disabled} className="tile-group compact-tiles"><legend>{label}</legend><div>{options.map(option =>
+    <Tile key={option} name={option} selected={value === option} toggle={() => change(optional && value === option ? undefined : option)} />)}</div></fieldset>
+}
+export const ages = ['20-30', '30-40', '40+']
+
+export function DirectionTiles({ values, patch, model, fixedWhite, present, onlySize = false }: {
+  values: Preferences; patch: (changes: Partial<Preferences>) => void; model: boolean; fixedWhite: boolean; present: (type: Preferences['model_type']) => void
+  onlySize?: boolean
+}) {
+  // With Surprise me the step heading already reads "Photo size", so the legend is for screen readers only.
+  const size = <fieldset className="tile-group"><legend className={onlySize ? 'sr-only' : undefined}>Photo size</legend><div className="tile-grid size-tiles">{sizes.map(([name, ratio, pixels]) =>
+    <Tile key={name} name={name} detail={ratio + ' · ' + pixels + ' px'} selected={values.export_preset === name} toggle={() => patch({ export_preset: name })}>
+      <span className="frame-sample"><i style={{ aspectRatio: ratio.replace(':', '/'), height: ratio === '16:9' ? 25 : 42 }} /></span>
+    </Tile>)}</div></fieldset>
+  // Surprise me asks only for the photo size here.
+  if (onlySize) return size
   return <>
     <Choices label="How should we show your jewellery?" options={['Product only','Female','Male']} value={model ? values.model_type : 'Product only'} change={value => present(value as Preferences['model_type'])} />
-      <Choices disabled={!model} label="Model age (optional)" options={!model ? ['Not applicable for product-only'] : ['20-30','30-40','40-50','50+']} value={!model ? 'Not applicable for product-only' : values.age_range} change={age_range => patch({ age_range })} />
-      <Choices disabled={!model} label="Skin tone (optional)" options={!model ? ['Not applicable for product-only'] : skinTones} value={!model ? 'Not applicable for product-only' : values.skin_tone} change={skin_tone => patch({ skin_tone })} />
-      <Choices disabled={!model || choosesLook} label="Outfit style (optional)" options={!model ? ['Not applicable for product-only'] : ['Traditional','Modern','Formal']} value={!model ? 'Not applicable for product-only' : choosesLook ? '' : values.outfit} change={outfit => patch({ outfit })} />
-    <fieldset className="tile-group"><legend>Photo size</legend><div className="tile-grid size-tiles">{sizes.map(([name, ratio, pixels]) =>
-      <Tile key={name} name={name} detail={ratio + ' · ' + pixels + ' px'} selected={values.export_preset === name} toggle={() => patch({ export_preset: name })}>
-        <span className="frame-sample"><i style={{ aspectRatio: ratio.replace(':', '/'), height: ratio === '16:9' ? 25 : 42 }} /></span>
-      </Tile>)}</div></fieldset>
+    <Choices disabled={!model} optional label="Model age (optional)" options={!model ? ['Not applicable for product-only'] : ages} value={!model ? 'Not applicable for product-only' : values.age_range} change={age_range => patch({ age_range })} />
+    <Choices disabled={!model} optional label="Skin tone (optional)" options={!model ? ['Not applicable for product-only'] : skinTones} value={!model ? 'Not applicable for product-only' : values.skin_tone} change={skin_tone => patch({ skin_tone })} />
     {fixedWhite ? <p className="field-help">This shot uses a pure white background.</p>
-      : <fieldset className="tile-group" disabled={choosesLook}><legend>Background</legend><div className="tile-grid background-tiles">{backgrounds.map((name, index) =>
-      <Tile key={name} name={name} selected={!choosesLook && values.background === name} toggle={() => patch({ background: name })}>
+      : <fieldset className="tile-group"><legend>Background (optional)</legend><div className="tile-grid background-tiles">{backgrounds.map((name, index) =>
+      <Tile key={name} name={name} selected={values.background === name} toggle={() => patch({ background: values.background === name ? undefined : name })}>
         <span className="background-swatch" style={{ background: colours[index] }} />
       </Tile>)}</div></fieldset>}
-
+    {size}
   </>
 }

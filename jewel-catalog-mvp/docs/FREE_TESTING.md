@@ -2,6 +2,16 @@
 
 Open **http://localhost:5174/** and choose **Try Image Studio**.
 
+The launcher signs you in automatically as the fictional local account
+`dev-owner@example.invalid` (verified email and phone), so the sign-in screen is
+skipped. Its jobs stay with it across restarts of the same runtime. **Sign out**
+stays signed out in that browser tab. Start with `-- --sign-in` to test the
+sign-in screen (the steps below). This works only in a development build against
+the `demo-jewel-free-test` emulator. Production builds strip the code, and the
+real-Firebase share link never signs anyone in automatically.
+
+To test sign-in by hand:
+
 1. Use fictional phone **+16505550123**. Choose **Send verification code**.
    The emulator displays a new six-digit code on the page without sending SMS.
 2. Enter that code. On the Studio verification screen, use the prefilled
@@ -27,8 +37,9 @@ From `jewel-catalog-mvp/`, run:
 npm.cmd run dev:free
 ```
 
-For a mock-only walkthrough that skips sign-in, run
-`npm.cmd run dev:free -- --guest`.
+For a mock-only walkthrough as an anonymous guest, run
+`npm.cmd run dev:free -- --guest`. To see the sign-in screen instead of the
+automatic local sign-in, run `npm.cmd run dev:free -- --sign-in`.
 
 This needs installed frontend dependencies, the backend `.venv`, Node, Python and
 the official global Firebase CLI (`npm install -g firebase-tools`). Keep the

@@ -27,9 +27,22 @@
 
 ## Model selection and visual acceptance
 
-Optional extra wishes are entered in a Save/Cancel dialog (400 characters).
-Clickable suggestions cover Bengali, Tamil and Kerala festive clothing, poses,
-and product backdrops. Notes are trimmed, validated, persisted with preferences
+Optional extra wishes are entered in a Save/Cancel dialog (100 characters).
+For worn shots the dialog offers one group of regional outfit ideas: Kerala,
+Tamil, Marathi, Bengali, Gujarati and Punjabi. Each shows the female or male
+outfit for the chosen model. With "All shots" and a mix of worn and product-only
+shots, the ideas still show and apply only to the worn shots. Product-only shots
+get the free-text wish only. The
+earlier lighting, setting, mood and pose presets are no longer offered, but saved
+requests that used them still validate and rebuild.
+
+"Surprise me" is a separate card below the extra wishes. When it is on, the studio
+asks only for the photo, the jewellery type and the photo size. The shot tiles and
+the look choices are hidden, and they are restored when it is turned off. The
+request creates exactly one image (`shot_style: "Surprise me"`, one credit in real
+mode). The backend rejects it alongside other shots and drops any other choices.
+The photo check that already runs before real generation also returns a concept
+for that piece (see `docs/IMAGE_PROMPT.md`). No extra API call is made. Notes are trimmed, validated, persisted with preferences
 and shown in review/history. They are quoted as styling data in the image prompt;
 product accuracy, adult-only models, age, skin tone and wearing rules remain higher
 priority. Blank notes preserve the existing preference payload shape.

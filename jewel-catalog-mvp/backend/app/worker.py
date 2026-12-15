@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from app.persistence import get_repository
 from app.supabase_backend import DataStoreError, get_files
 from app.services.image_generation import generate_catalog_image
+from app.services.preferences import SURPRISE_SHOT
 from app.services.prompt_builder import build_catalog_prompt
 from app.services.recognition import source_check
 from app.services.provider_limits import ProviderLimits, rate_limit_delay
@@ -53,11 +54,15 @@ def process_saved_job(job):
         output_path = Path(directory) / 'result.png'
         input_path.write_bytes(files.read(job['image_path']))
         if preferences.get('shot_style'):
-            check = source_check(repository, job, input_path, preferences['jewellery_type'])
+            surprise = preferences['shot_style'] == SURPRISE_SHOT
+            check = source_check(repository, job, input_path, preferences['jewellery_type'], surprise)
             if check['decision'] != 'clear':
                 repository.finish_job(job_id, token, 'failed', 'PHOTO_' + check['decision'].upper())
                 return
             preferences['visual_evidence'] = check['features']
+            if surprise and check.get('concept'):
+                # Server-side only, like variation_seed: clients can never send it.
+                preferences['surprise_concept'] = check['concept']
         generate_catalog_image(input_path, output_path, preferences)
         files.save_output(job['owner_id'], job_id, output_path.read_bytes())
     repository.finish_job(job_id, token, 'completed')

@@ -47,7 +47,7 @@ Product:
 
 ## Current behavior (verified 11 December 2026)
 
-- Studio: `ProductStudio.tsx` takes one product photo with multiple shot styles and submits through `POST /batches`. Uploads are JPG/PNG up to 5 MB.
+- Studio: `ProductStudio.tsx` takes one product photo with multiple shot styles and submits through `POST /batches`. Uploads are JPG/PNG up to 5 MB; WebP is also accepted (photos, profile and shop pictures) but deliberately not mentioned in customer-facing text.
 - Welcome credits: 2 for a verified email, 3 more after a completed profile and verified phone (SQL 017).
 - Supabase migrations run 001-017; live application of 008-017 is not confirmed.
 

@@ -295,9 +295,13 @@ class SQLiteRepository:
             return [dict(row) for row in conn.execute(
                 'SELECT * FROM jobs WHERE owner_id = ? AND deleted_at=0 ORDER BY created_at DESC, rowid DESC LIMIT ?', (owner_id, limit))]
 
-    def list_jobs_page(self, owner_id, limit, before):
+    def list_jobs_page(self, owner_id, limit, before, view=None):
         query = 'SELECT * FROM jobs WHERE owner_id=? AND deleted_at=0'
         values = (owner_id,)
+        if view == 'failed':
+            query += " AND status='failed'"
+        elif view == 'creations':
+            query += " AND status!='failed'"
         if before is not None:
             query += ' AND (created_at, job_id) < (?, ?)'
             values += before

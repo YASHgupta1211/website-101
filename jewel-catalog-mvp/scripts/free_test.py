@@ -8,11 +8,15 @@ import socket
 import subprocess
 import sys
 import time
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_ROOT = ROOT / 'backend' / 'backups' / 'free-test-runtime'
 PROJECT = 'demo-jewel-free-test'
+# Fixed fictional account the local website signs into automatically (emulator only).
+# Keep in step with signInLocalDevAccount in src/firebase.ts.
+DEV_UID, DEV_EMAIL, DEV_PHONE = 'local-dev-owner', 'dev-owner@example.invalid', '+16505550100'
 
 
 def available(port):
@@ -40,11 +44,32 @@ def ready(url, process):
     raise RuntimeError('Demo service did not start. Check backend/backups/free-test-runtime logs.')
 
 
+def seed_dev_account():
+    # 'Bearer owner' is the Auth emulator's own admin token; it never reaches a real Firebase project.
+    base = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/' + PROJECT
+
+    def call(path, body):
+        request = Request(base + path, data=json.dumps(body).encode(), method='POST',
+                          headers={'Content-Type': 'application/json', 'Authorization': 'Bearer owner'})
+        with urlopen(request, timeout=10) as response:
+            return json.load(response)
+    try:
+        call('/accounts', {'localId': DEV_UID, 'email': DEV_EMAIL, 'emailVerified': True, 'displayName': 'Local tester'})
+    except HTTPError as error:
+        if b'DUPLICATE_LOCAL_ID' not in error.read():
+            raise
+    try:
+        call('/accounts:update', {'localId': DEV_UID, 'emailVerified': True, 'phoneNumber': DEV_PHONE})
+    except HTTPError:
+        pass  # Another local account already uses the phone; email sign-in still works.
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--real-images', action='store_true', help='Use the existing backend image API key; calls are billed.')
     parser.add_argument('--resume', type=Path, help='Resume an existing demo runtime under backend/backups/free-test-runtime.')
     parser.add_argument('--guest', action='store_true', help='Skip sign-in for isolated mock testing.')
+    parser.add_argument('--sign-in', action='store_true', help='Show the sign-in screen instead of signing in the local test account automatically.')
     parser.add_argument('--web-port', type=int, default=5174, help='Port for the website (default 5174).')
     args = parser.parse_args()
     web_port = args.web_port
@@ -93,6 +118,7 @@ def main():
     frontend = {**common, 'VITE_API_URL': 'http://127.0.0.1:8001',
                 'VITE_SHARED_DEMO': 'false',
                 'VITE_LOCAL_TEST_GUEST': 'true' if args.guest else 'false',
+                'VITE_LOCAL_AUTO_SIGNIN': 'false' if args.guest or args.sign_in else 'true',
                 'VITE_LOCAL_TEST_SAMPLE': 'false' if args.real_images else 'true',
                 'VITE_STUDIO_ONLY_PREVIEW': 'true' if args.guest else 'false',
                 'VITE_FIREBASE_API_KEY': 'demo-key', 'VITE_FIREBASE_PROJECT_ID': PROJECT,
@@ -126,12 +152,16 @@ def main():
             auth_args.extend(['--import', str(export)])
         emulator = start('auth', auth_command + auth_args, runtime, common)
         ready('http://127.0.0.1:9099/emulator/v1/projects/' + PROJECT + '/verificationCodes', emulator)
+        if not args.guest and not args.sign_in:
+            seed_dev_account()
         backend = start('backend', [str(python), '-m', 'uvicorn', 'app.main:app', '--app-dir', str(ROOT / 'backend'), '--host', '127.0.0.1', '--port', '8001'], runtime, backend_env)
         ready('http://127.0.0.1:8001/health', backend)
         web = start('frontend', [node, str(vite), '--mode', 'free-test', '--host', 'localhost', '--port', str(web_port), '--strictPort'], ROOT, frontend)
         ready(f'http://localhost:{web_port}', web)
         print(f'FREE TEST READY: http://localhost:{web_port}/', flush=True)
-        print('Open Generate image to start without signing in.' if args.guest else 'Sign in using a fictional email or phone.', flush=True)
+        print('Open Generate image to start without signing in.' if args.guest
+              else 'Sign in using a fictional email or phone.' if args.sign_in
+              else f'Signed in automatically as {DEV_EMAIL} (local only). Use --sign-in to see the sign-in screen.', flush=True)
         print('LIVE IMAGE GENERATION: image API calls are billed.' if args.real_images else 'Generation is mock-only; no paid image calls.', flush=True)
         print('Demo data/logs: ' + str(runtime), flush=True)
         print('Keep this process running. Ctrl+C stops only these demo services.', flush=True)

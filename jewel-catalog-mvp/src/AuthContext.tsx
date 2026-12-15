@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { onIdTokenChanged, signInAnonymously, signOut, type User } from 'firebase/auth'
 import { apiFetch, API_URL } from './api'
-import { firebaseAuth, authConfigured, authEmulatorMode, localTestGuest, pilotEmailOnly, sharedDemoMode } from './firebase'
+import { firebaseAuth, authConfigured, authEmulatorMode, localAutoSignIn, localTestGuest, pauseLocalAutoSignIn, pilotEmailOnly, sharedDemoMode, signInLocalDevAccount } from './firebase'
 
 export type ProfileFields = { name: string; business: string; city: string; studio_role: string }
 export type Profile = ProfileFields & {
@@ -43,6 +43,7 @@ type AuthState = {
   logout: (redirect?: string) => Promise<void>
 }
 let guestSignIn: Promise<unknown> | undefined
+let localSignInTried = false
 
 function hasVerifiedAccess(user: User) {
   if (pilotEmailOnly) return Boolean(user.emailVerified && user.email)
@@ -170,6 +171,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })
         return
       }
+      if (localAutoSignIn && !user && !localSignInTried) {
+        // Development only: sign into the seeded local test account instead of showing the sign-in screen.
+        localSignInTried = true
+        void signInLocalDevAccount().then(signedIn => {
+          if (!signedIn && active) setSession(current => ({ user: null, loading: false, revision: current.revision + 1 }))
+        }, () => {
+          if (active) setSession(current => ({ user: null, loading: false, revision: current.revision + 1 }))
+        })
+        return
+      }
+      if (user) pauseLocalAutoSignIn(false)
       setSession(current => ({ user, loading: false, revision: current.revision + 1 }))
     }, () => {
       setSession(current => ({ user: null, loading: false, revision: current.revision + 1 }))
@@ -222,6 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function logout(redirect = '/') {
+    pauseLocalAutoSignIn(true)
     if (firebaseAuth) await signOut(firebaseAuth)
     setProfile(null)
     window.location.assign(redirect === '/signin' || redirect === '/business/subscribe' || redirect.startsWith('/shop/') ? redirect : '/')

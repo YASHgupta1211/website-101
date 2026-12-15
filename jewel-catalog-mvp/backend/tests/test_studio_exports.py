@@ -10,7 +10,7 @@ from PIL import Image
 from app.services.image_generation import generate_catalog_image
 from app.services.preferences import CatalogPreferences, EXPORT_SIZES
 from app.services.prompt_builder import build_catalog_prompt
-from app.services.recognition import Observation, inspect_photo
+from app.services.recognition import Observation, SurpriseObservation, inspect_photo
 
 
 class StudioExportTests(unittest.TestCase):
@@ -49,6 +49,28 @@ class StudioExportTests(unittest.TestCase):
         self.assertIn(observation.visible_features, prompt)
         self.assertIn('never stretch, mirror or simplify it', prompt)
         self.assertIn('correct accidental rotation', prompt)
+
+    def test_surprise_photo_check_returns_a_concept_in_the_same_call(self):
+        def run(observation, surprise=True):
+            message = SimpleNamespace(parsed=observation)
+            with tempfile.TemporaryDirectory() as directory, patch('app.services.recognition.OpenAI') as client:
+                source = Path(directory) / 'necklace.png'
+                Image.new('RGB', (40, 20)).save(source)
+                parse = client.return_value.chat.completions.parse
+                parse.return_value = SimpleNamespace(choices=[SimpleNamespace(message=message)])
+                return inspect_photo(source, 'Necklace', surprise), parse
+        clear = SurpriseObservation(decision='clear', identified_type='Necklace', visible_features='Gold temple necklace',
+                                    concept='  Worn by a bride   in a Chettinad courtyard at dusk. ')
+        check, parse = run(clear)
+        self.assertEqual(parse.call_count, 1)
+        self.assertIs(parse.call_args.kwargs['response_format'], SurpriseObservation)
+        self.assertIn('Surprise me', parse.call_args.kwargs['messages'][0]['content'])
+        self.assertEqual(check['concept'], 'Worn by a bride in a Chettinad courtyard at dusk.')
+        blurred, _ = run(SurpriseObservation(decision='blur', identified_type=None, visible_features='', concept='x'))
+        self.assertNotIn('concept', blurred)
+        guided, parse = run(Observation(decision='clear', identified_type='Necklace', visible_features='Gold'), surprise=False)
+        self.assertIs(parse.call_args.kwargs['response_format'], Observation)
+        self.assertNotIn('concept', guided)
 
     def test_all_exports_request_matching_canvas_and_deliver_exact_png(self):
         with tempfile.TemporaryDirectory() as directory, patch('app.services.image_generation.OpenAI') as client, patch.dict('os.environ', OPENAI_API_KEY='fixture'):

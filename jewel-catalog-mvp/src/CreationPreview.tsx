@@ -3,35 +3,10 @@ import { AddToShop } from './AddToShop'
 import { useAuth } from './AuthContext'
 import { PreferenceSummary } from './GenerationQuestions'
 import { apiFetch } from './api'
+import { PrivateImage } from './PrivateImage'
 import { CREATION_STATUS, creationDownloadName, creationSpecs, creationTitle, isPending, type JobStatus, type SavedJob } from './generationTypes'
 
 export type CreationProgress = Pick<SavedJob, 'status' | 'message' | 'retryAfter'>
-
-function PrivateImage({ path, alt }: { path: string; alt: string }) {
-  const [url, setUrl] = useState('')
-  const [failed, setFailed] = useState(false)
-  const [retry, setRetry] = useState(0)
-  useEffect(() => {
-    const controller = new AbortController()
-    let objectUrl = ''
-    void apiFetch(path, { signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error('Image unavailable')
-      const blob = await response.blob()
-      if (!blob.type.startsWith('image/')) throw new Error('Invalid image response')
-      if (controller.signal.aborted) return
-      objectUrl = URL.createObjectURL(blob)
-      setUrl(objectUrl)
-    }).catch(() => {
-      if (!controller.signal.aborted) setFailed(true)
-    })
-    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl) }
-  }, [path, retry])
-  if (failed) return <div className="creation-image-error" role="alert">
-    <p>This image could not be loaded.</p>
-    <button type="button" className="text-button" onClick={() => { setFailed(false); setUrl(''); setRetry(value => value + 1) }}>Try again</button>
-  </div>
-  return url ? <img src={url} alt={alt} onError={() => setFailed(true)} /> : <p role="status">Loading photo…</p>
-}
 
 function onBackdrop(event: MouseEvent<HTMLDialogElement>) {
   if (event.target !== event.currentTarget) return false

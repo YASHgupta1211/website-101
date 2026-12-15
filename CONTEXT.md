@@ -7,6 +7,41 @@ Read [AGENTS.md](AGENTS.md) for development rules and
 [ARCHITECTURE.md](ARCHITECTURE.md) for system design. Paths below are relative to
 `jewel-catalog-mvp/` unless stated otherwise.
 
+## Handoff: uncommitted work (15 December 2026)
+
+None of this is committed yet. It is on `launch-prep`, which is also 1 commit ahead of origin: `e3c7a30` is not pushed. The owner has not yet said whether to commit or push.
+
+The work was verified locally only, with mock images, SQLite and the Auth emulator. Nothing has been deployed.
+- All 236 backend tests pass.
+- `npm run build` and `check:content` pass.
+- Headless Chrome checks passed at widths from 320 to 1280px.
+
+Studio (`src/ProductStudio.tsx`, `StudioTiles.tsx`, `GenerationQuestions.tsx`, `StudioPage.tsx`):
+- **Optional choices:** Background, Model age (20-30, 30-40, 40+) and Skin tone start empty, and a second click clears them. When they are empty, the prompt chooses them per image. Background sits above Photo size.
+- **Guided steps:** the studio never says "required". Review points the customer to the missing step: photo, then jewellery type, then shots. Once a shot is picked, at least one stays selected.
+- **Extra wishes:** regional outfit ideas (Kerala, Tamil, Marathi, Bengali, Gujarati, Punjabi) show when any picked shot has a model, and apply only to those shots. Free text is limited to 100 characters, also on the server. The dialog has no help text, and its placeholder is a faded "e.g." hint.
+- **Surprise me:** see Latest Session below.
+- **Header:** a compact row with an icon-only hamburger dropdown (Create image, Recent creations, Failed requests) and "Hi, {name}".
+
+Creation history (`src/HistoryList.tsx`, `StudioPage.tsx`; `GET /jobs/history?view=failed|creations` in `main.py`, `persistence.py` and `supabase_backend.py`):
+- Recent creations shows one card per uploaded photo: jewellery type, date and time, image count, and its shots inside.
+- Failed images moved to a new page, `/studio/failed`, which shows the reason for each. The server filters by view, and there is no schema change.
+- On mouse and trackpad devices, hovering over a shot (or keyboard focus) shows a small preview: the created image, or the original photo labelled as such. Touch devices get no preview.
+
+Uploads: WebP is accepted quietly for studio, profile and shop photos, and is converted to PNG like the others. Customer-facing text still says JPG or PNG.
+
+Local development:
+- **Automatic sign-in:** the dev site signs in automatically with a fixed emulator account (`local-dev-owner`). This is dev-only and stripped from production builds. `--sign-in` turns it off. See `docs/FREE_TESTING.md`.
+- **Resuming:** run `backend/.venv/Scripts/python.exe scripts/free_test.py --resume backend/backups/free-test-runtime/run-1797305983982936000` (web http://localhost:5174, API 8001).
+  - Restart it after backend changes.
+  - The server allows one request per account every 15 seconds.
+- **Test data:** that runtime holds many test "Bangles" creations from checks. Some were marked failed, or Ready with a placeholder image, by local fixtures.
+
+Next steps:
+1. Commit and push when the owner asks.
+2. The owner runs real images, including Surprise me concepts, and gives feedback.
+3. Work through the Pending list below.
+
 ## Latest Session (12-15 December 2026)
 
 Done and committed on `launch-prep`, after `0a6c9c6`:
@@ -15,7 +50,7 @@ Done and committed on `launch-prep`, after `0a6c9c6`:
   - `backend/app/services/prompt_builder.py` now builds one compact brief in priority order: exact product, then customer choices, then varied art direction, then model rules, then finish.
   - The worker seeds the variation with the job ID, so every image gets its own light, pose, gaze, look and composition. Clients cannot set the seed.
   - Backgrounds and outfits map to concrete scenes and garments. Rings go on the ring finger.
-  - Underwater and Surprise me produce bold concepts.
+  - Surprise me (uncommitted, 15 December 2026) is now its own mode: the seller gives only the jewellery type and photo size, and gets one image. The existing photo check also writes a concept for the piece; mock runs fall back to letting the image model decide. Extra wishes now offer only regional outfit ideas (Kerala, Tamil, Marathi, Bengali, Gujarati, Punjabi) plus free text.
   - Wish texts are in `services/preferences.py`. See `docs/IMAGE_PROMPT.md`.
 - **Upload orientation:** `services/uploads.py` applies the EXIF orientation flag, because WhatsApp photos arrive sideways. Tested in `tests/test_upload_orientation.py`.
 - **Home page** (`src/App.tsx`, `homeShowcase.ts`, `SiteChrome.tsx`, `styles.css`):
