@@ -40,6 +40,7 @@ def make_celery():
         beat_schedule={
             'recover-durable-jobs': {'task': 'jewel.recover_jobs', 'schedule': 15.0, 'options': {'expires': 30}},
             'retain-private-images': {'task': 'jewel.cleanup', 'schedule': 3600.0, 'options': {'expires': 3600}},
+            'whatsapp-deliveries': {'task': 'jewel.whatsapp_deliver', 'schedule': 10.0, 'options': {'expires': 20}},
         },
     )
     return app
@@ -89,5 +90,20 @@ def retain_images():
     try:
         ensure_runtime()
         cleanup_once(worker.DB_PATH)
+        from app.whatsapp_store import whatsapp_enabled
+        if whatsapp_enabled():
+            from app.whatsapp_bot import prune_messages
+            prune_messages()
     except Exception as error:
         logger.error('Retention cleanup deferred (%s).', type(error).__name__)
+
+
+@celery_app.task(name='jewel.whatsapp_deliver')
+def deliver_whatsapp():
+    # Sends finished WhatsApp requests; the chat row's delivery claim prevents duplicates.
+    try:
+        ensure_runtime()
+        from app.whatsapp_bot import deliver_ready
+        deliver_ready()
+    except Exception as error:
+        logger.error('WhatsApp delivery deferred (%s).', type(error).__name__)

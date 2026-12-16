@@ -31,8 +31,10 @@ sign-in: see [authentication setup and launch checklist](docs/AUTH_AND_DEPLOYMEN
 No real project or billing account is created by the code. Without configuration,
 the landing page works and protected resources remain unavailable.
 
-Durable queue recovery and request controls are implemented. Payments and
-production WhatsApp delivery remain launch work. Generation is still in mock mode.
+Durable queue recovery and request controls are implemented. WhatsApp image
+requests are built and tested with a fake Meta connection, but not yet checked live
+(see `docs/WHATSAPP.md`). Payments and a production WhatsApp number remain launch
+work. Generation is still in mock mode.
 
 ## Run locally
 
@@ -97,8 +99,9 @@ normalized original, and `GET /jobs/{job_id}/result` serves completed image outp
 All job and profile endpoints require a Firebase bearer token. Generation and
 job access additionally require verified email or phone ownership. The WhatsApp
 mock also requires authentication and is disabled with `APP_ENV=production`.
-The live webhook retains signature checks. The WhatsApp conversation remains a mock flow; live message handling and result
-delivery are future work.
+The live webhook retains signature checks. With Meta credentials set, it runs the
+WhatsApp bot: one account per phone number, the guided questions, Confirm, and the
+result sent back as a full-quality PNG file. See `docs/WHATSAPP.md`.
 
 ## Verification
 
@@ -146,7 +149,7 @@ Firebase Console steps, environment variables, and production prerequisites.
 2. Deliberately enable real generation and evaluate jewelry fidelity.
 3. Add durable job recovery, per-user quotas, rate limits, and spending controls.
 4. Deploy with HTTPS, persistent private storage, backups, monitoring, and retention rules.
-5. Run an invited website pilot before completing live WhatsApp delivery.
+5. Run an invited website pilot, then verify WhatsApp requests live (`docs/WHATSAPP.md`).
 
 The previous implementation passed its production build, backend suite, and
 Auth-emulator browser checks. This documentation update does not rerun those

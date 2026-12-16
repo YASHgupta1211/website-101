@@ -21,6 +21,7 @@ from app.suite_store import SuiteStore, premium_subscription_mode
 from app.supabase_backend import get_files
 from app.public_cache import icon_cache, public_cached_bytes, catalog_cache_key, public_catalog_response
 from app.services.uploads import normalize_shop_photo
+from app.whatsapp_accounts import whatsapp_account
 
 router = APIRouter(prefix='/suite', tags=['Shop catalogs'])
 
@@ -89,7 +90,8 @@ def require_studio_access(user: AuthUser = Depends(require_verified_user)):
             raise HTTPException(403, 'Use the verified email on your pilot invitation to open Image Studio.')
         return user
     if not (user.demo or user.local_guest or (user.email_verified and user.email) or
-            store().rows('legacy_owners', id=user.uid) or store().rows('shops', owner_id=user.uid)):
+            store().rows('legacy_owners', id=user.uid) or store().rows('shops', owner_id=user.uid)
+            or whatsapp_account(user)):
         raise HTTPException(403, 'Verify your email to use the studio.')
     return user
 
@@ -268,7 +270,8 @@ def account(user: AuthUser = Depends(require_user)):
     verified = user.email_verified or bool(user.phone)
     can_use_catalog = bool(verified or user.demo or user.local_guest) and catalog_access(user)
     studio_access = email_pilot_access(user) if email_only_pilot() else bool(
-        user.demo or user.local_guest or (user.email_verified and user.email) or (verified and (shops or legacy)))
+        user.demo or user.local_guest or (user.email_verified and user.email) or (verified and (shops or legacy))
+        or whatsapp_account(user))
     return {'shop': flat(shops[0]) if shops and can_use_catalog else None,
             'catalog_access': can_use_catalog,
             'premium_expires_at': store().premium_expiry(shops[0]['id'], user.uid) if shops and can_use_catalog and public_catalog_enabled() else None,

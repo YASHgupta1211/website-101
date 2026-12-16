@@ -102,7 +102,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [accountUid, refreshAccount, session.revision])
   const account = accountState?.uid === session.user?.uid ? accountState?.value || null : null
   const walletUid = account?.studio_access && session.user && hasVerifiedAccess(session.user) ? session.user.uid : ''
-  const welcomeEligible = Boolean(session.user?.emailVerified && !localTestGuest && !sharedDemoMode)
+  // Phone sign-ins can hold WhatsApp welcome credits; the server decides (403 means not eligible).
+  const welcomeEligible = Boolean((session.user?.emailVerified || session.user?.phoneNumber) && !localTestGuest && !sharedDemoMode)
   const refreshWallet = useCallback(async (signal?: AbortSignal) => {
     if (!walletUid) return
     const request = ++walletRequest.current

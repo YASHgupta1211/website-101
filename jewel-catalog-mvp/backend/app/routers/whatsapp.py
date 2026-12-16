@@ -17,8 +17,10 @@ from fastapi import Depends, File, UploadFile
 from app.auth import AuthUser, require_verified_user
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
+from app.whatsapp_bot import handle_webhook_payload
+from app.whatsapp_store import whatsapp_enabled
 
 router = APIRouter(prefix="/webhooks/whatsapp", tags=["WhatsApp"])
 
@@ -49,7 +51,7 @@ async def verify_webhook(
 
 
 @router.post("")
-async def receive_webhook(request: Request):
+async def receive_webhook(request: Request, background_tasks: BackgroundTasks):
     app_secret = os.getenv("WHATSAPP_APP_SECRET")
     signature = request.headers.get("X-Hub-Signature-256")
 
@@ -74,8 +76,10 @@ async def receive_webhook(request: Request):
     except json.JSONDecodeError:
         raise HTTPException(status_code=400, detail="Invalid JSON")
 
-    # Temporary: inspect the event structure without logging customer content.
-    print("WhatsApp webhook received. Object:", payload.get("object"))
+    # Acknowledge at once; Meta retries slow webhooks. Messages are handled after the
+    # response, and each message id only once (see app/whatsapp_bot.py).
+    if isinstance(payload, dict) and payload.get("object") == "whatsapp_business_account" and whatsapp_enabled():
+        background_tasks.add_task(handle_webhook_payload, payload)
 
     return {"received": True}
 

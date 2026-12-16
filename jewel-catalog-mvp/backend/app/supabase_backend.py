@@ -202,7 +202,12 @@ class SupabaseRepository:
     def source_in_use(self, location):
         jobs = self.api.rows('jobs', {'select': 'job_id', 'image_path': f'eq.{location}', 'deleted_at': 'eq.0', 'limit': '1'})
         sessions = self.api.rows('mock_sessions', {'select': 'session_id', 'image_path': f'eq.{location}', 'limit': '1'})
-        return bool(jobs or sessions)
+        chats = []
+        from app.whatsapp_store import whatsapp_enabled
+        if whatsapp_enabled():
+            # The chat table exists only after SQL 019, which WhatsApp requires.
+            chats = self.api.rows('whatsapp_conversations', {'select': 'wa_key', 'image_path': f'eq.{location}', 'limit': '1'})
+        return bool(jobs or sessions or chats)
 
     def mark_purged(self, job_id):
         self.api.request('PATCH', '/rest/v1/jobs', params={'job_id': f'eq.{job_id}', 'deleted_at': 'gt.0'}, json={'purged_at': int(time.time()), 'image_path': '', 'filename': '', 'preferences_json': '{}'})
@@ -219,9 +224,15 @@ class SupabaseRepository:
         values.update({key: value for key, value in {'city': city, 'studio_role': studio_role, 'age_range': age_range}.items() if value is not None})
         self.api.insert('users', values, conflict='uid')
 
-    def reconcile_onboarding(self, uid, email_key, phone_verified):
-        return self.api.request('POST', '/rest/v1/rpc/catalog_reconcile_profile_credits', json={
-            'p_owner': uid, 'p_email_key': email_key, 'p_phone_verified': phone_verified,
+    def reconcile_onboarding(self, uid, email_key, phone_verified, phone_key=None):
+        if phone_key is None:
+            # Email-only claims keep using the 017 function, so they work before SQL 019 is applied.
+            return self.api.request('POST', '/rest/v1/rpc/catalog_reconcile_profile_credits', json={
+                'p_owner': uid, 'p_email_key': email_key, 'p_phone_verified': phone_verified,
+            }).json()
+        # Phone-number claims (WhatsApp accounts) need SQL 019; no silent fallback.
+        return self.api.request('POST', '/rest/v1/rpc/catalog_reconcile_contact_credits', json={
+            'p_owner': uid, 'p_email_key': email_key, 'p_phone_key': phone_key, 'p_phone_verified': phone_verified,
         }).json()
 
     def swap_profile_avatar(self, uid, version):

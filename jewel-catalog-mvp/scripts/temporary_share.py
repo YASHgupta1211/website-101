@@ -46,7 +46,10 @@ def live_settings(backend):
                 CATALOG_STAFF_UIDS='', ADMIN_UIDS='', IMAGE_RETENTION_DAYS='30')
 
 
-def check_cloud_schema(live, premium_test=False):
+WHATSAPP_SETTINGS = ('WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN')
+
+
+def check_cloud_schema(live, premium_test=False, whatsapp=False):
     from app.supabase_backend import DataStoreError, SupabaseAPI, SupabaseRepository
 
     cloud = SupabaseAPI()
@@ -74,6 +77,14 @@ def check_cloud_schema(live, premium_test=False):
             if error.status_code not in (400, 404):
                 raise
             raise RuntimeError('Apply 018_owner_subscriptions.sql in Supabase before using --premium-test.') from None
+    if whatsapp:
+        try:
+            from app.whatsapp_store import SupabaseWhatsAppStore
+            SupabaseWhatsAppStore().check_schema()
+        except DataStoreError as error:
+            if error.status_code not in (400, 404):
+                raise
+            raise RuntimeError('Apply 019_whatsapp_accounts.sql in Supabase before using --whatsapp.') from None
     if cloud.rows('jobs', {'select': 'job_id', 'status': 'in.(received,queued,processing)', 'limit': '1'}):
         raise RuntimeError('Finish existing cloud requests before starting the sharing worker.')
 
@@ -85,9 +96,12 @@ def main():
     modes.add_argument('--real-images', action='store_true', help='Enable billed image calls for allowlisted, verified Firebase accounts.')
     parser.add_argument('--email-only', action='store_true', help='Use verified email instead of phone for the live pilot.')
     parser.add_argument('--premium-test', action='store_true', help='Free 30-day test Premium subscriptions and shop setup on this link. No payment.')
+    parser.add_argument('--whatsapp', action='store_true', help='Run the WhatsApp bot on this link with the Meta settings from backend/.env (needs SQL 019).')
     args = parser.parse_args()
     if args.premium_test and args.demo:
         parser.error('--premium-test cannot be used with --demo.')
+    if args.whatsapp and args.demo:
+        parser.error('--whatsapp cannot be used with --demo.')
     if args.email_only and not args.real_images:
         parser.error('--email-only requires --real-images.')
     RUNTIME.mkdir(parents=True, exist_ok=True)
@@ -116,6 +130,13 @@ def main():
         raise RuntimeError('Configure Firebase Admin credentials outside the repository.')
     image_settings = live_settings(backend) if args.real_images else dict(GENERATION_MODE='mock', OPENAI_API_KEY='')
     backend.update(image_settings)
+    if args.whatsapp:
+        missing = [name for name in WHATSAPP_SETTINGS if not backend.get(name, '').strip()]
+        if missing:
+            raise RuntimeError('Set ' + ', '.join(missing) + ' in backend/.env before using --whatsapp.')
+    else:
+        # Without --whatsapp the bot stays off and webhooks are refused.
+        backend.update(dict.fromkeys(WHATSAPP_SETTINGS, ''))
     if args.premium_test:
         # Only this launcher sets the share flag; Render and other deployments keep subscriptions off.
         backend.update(PREMIUM_SUBSCRIPTION_MODE='mock', PREMIUM_TEST_ON_TEMPORARY_SHARE='1', CATALOG_MODE='public')
@@ -125,7 +146,7 @@ def main():
     try:
         os.environ.update(backend)
         if not args.demo:
-            check_cloud_schema(args.real_images, args.premium_test)
+            check_cloud_schema(args.real_images, args.premium_test, args.whatsapp)
     finally:
         os.environ.clear()
         os.environ.update(inherited)
@@ -183,7 +204,7 @@ def main():
                        PILOT_EMAIL_ONLY='1' if args.email_only else '0',
                        JOB_EXECUTOR='inline', CHECKOUT_ENABLED='0', CHECKOUT_LIVE_APPROVED='0',
                        RAZORPAY_KEY_ID='', RAZORPAY_KEY_SECRET='', RAZORPAY_WEBHOOK_SECRET='',
-                       WHATSAPP_VERIFY_TOKEN='', WHATSAPP_APP_SECRET='', CELERY_BROKER_URL='', REDIS_CACHE_URL='', ALLOWED_ORIGINS=origin,
+                       CELERY_BROKER_URL='', REDIS_CACHE_URL='', ALLOWED_ORIGINS=origin,
                        PUBLIC_WEB_ORIGIN=origin, PUBLIC_API_ORIGIN=origin)
         api_directory = ROOT / 'backend'
         if args.demo:
@@ -192,10 +213,10 @@ def main():
             backend.update(APP_ENV='shared_demo', PUBLIC_DEMO_MODE='1',
                            PUBLIC_DEMO_SCOPE=secrets.token_hex(24), DATA_BACKEND='sqlite',
                            SUPABASE_URL='', SUPABASE_SECRET_KEY='', ADMIN_UIDS='',
-                           PILOT_ALLOWED_UIDS='', WHATSAPP_VERIFY_TOKEN='', WHATSAPP_APP_SECRET='',
+                           PILOT_ALLOWED_UIDS='', **dict.fromkeys(WHATSAPP_SETTINGS, ''),
                            PYTHONPATH=str(ROOT / 'backend'))
         # Vite receives only public Firebase settings, never backend credentials.
-        private_keys = set(backend_settings) | {'OPENAI_API_KEY', 'SUPABASE_SECRET_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'FIREBASE_AUTH_EMULATOR_HOST', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN', 'CELERY_BROKER_URL', 'REDIS_CACHE_URL'}
+        private_keys = set(backend_settings) | {'OPENAI_API_KEY', 'SUPABASE_SECRET_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'FIREBASE_AUTH_EMULATOR_HOST', *WHATSAPP_SETTINGS, 'CELERY_BROKER_URL', 'REDIS_CACHE_URL'}
         build_env = {k: v for k, v in inherited.items() if k not in private_keys}
         web_dist = RUNTIME / 'web-dist'
         build_env.update(frontend, VITE_API_URL='/api', VITE_SITE_URL=origin,
@@ -226,6 +247,9 @@ def main():
         print('Live images enabled for invited accounts; image calls are billed.' if args.real_images else 'Mock generation.', flush=True)
         if args.premium_test:
             print('Premium test subscriptions enabled: free 30 days, no payment.', flush=True)
+        if args.whatsapp:
+            # Quick-tunnel hostnames change every run: update the Meta callback URL each time.
+            print('WHATSAPP WEBHOOK (paste into Meta, then Verify and save): ' + origin + '/api/webhooks/whatsapp', flush=True)
         if args.demo:
             print('Try demo enabled: separate test shops, two-hour sessions, 30 sessions per run.', flush=True)
         while all(child.poll() is None for child in children):

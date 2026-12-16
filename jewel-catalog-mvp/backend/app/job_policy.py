@@ -113,6 +113,12 @@ def validate_deployment():
         raise ValueError('PREMIUM_TEST_ON_TEMPORARY_SHARE is only for the temporary share link with mock subscriptions.')
     if subscription == 'mock' and (os.getenv('APP_ENV') == 'production' or os.getenv('DATA_BACKEND', 'sqlite') != 'sqlite') and not share_test:
         raise ValueError('Mock Premium subscriptions are only for local SQLite testing or the temporary share link.')
+    whatsapp_settings = ('WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID')
+    if any(os.getenv(name, '').strip() for name in whatsapp_settings):
+        missing = [name for name in (*whatsapp_settings, 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN')
+                   if not os.getenv(name, '').strip()]
+        if missing:
+            raise ValueError('The WhatsApp bot also needs ' + ', '.join(missing) + '.')
     if os.getenv('APP_ENV') != 'production':
         return
     if os.getenv('DATA_BACKEND') != 'supabase':

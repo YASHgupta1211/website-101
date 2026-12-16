@@ -170,7 +170,7 @@ class BusinessSuiteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.put('/me', json=profile)).json()['completion'], 100)
         self.assertEqual((await self.client.post('/wallet/onboarding')).json(), {
             'awarded': 3, 'profile_credits_remaining': 0,
-            'milestones': {'email': 'earned', 'profile': 'earned', 'phone': 'unavailable'},
+            'milestones': {'email': 'earned', 'whatsapp': 'unavailable', 'profile': 'earned', 'phone': 'unavailable'},
         })
         self.assertEqual((await self.client.get('/wallet')).json()['balance'], 5)
         edited = await self.client.put('/me', json={

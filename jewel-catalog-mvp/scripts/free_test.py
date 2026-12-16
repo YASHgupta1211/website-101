@@ -111,7 +111,8 @@ def main():
               'CELERY_BROKER_URL': '', 'REDIS_CACHE_URL': '',
               'OPENAI_API_KEY': '', 'SUPABASE_URL': '',
               'SUPABASE_SECRET_KEY': '', 'GOOGLE_APPLICATION_CREDENTIALS': '',
-              'WHATSAPP_APP_SECRET': '', 'WHATSAPP_VERIFY_TOKEN': '',
+              # The WhatsApp bot stays off locally, even with Meta settings in backend/.env.
+              'WHATSAPP_APP_SECRET': '', 'WHATSAPP_VERIFY_TOKEN': '', 'WHATSAPP_ACCESS_TOKEN': '', 'WHATSAPP_PHONE_NUMBER_ID': '',
               'ADMIN_UIDS': '', 'PILOT_ALLOWED_UIDS': '', 'DAILY_USER_LIMIT': '0', 'DAILY_GLOBAL_LIMIT': '0',
               'ALLOWED_ORIGINS': f'http://localhost:{web_port},http://127.0.0.1:{web_port}',
               'PUBLIC_WEB_ORIGIN': f'http://localhost:{web_port}', 'PUBLIC_API_ORIGIN': 'http://127.0.0.1:8001'}

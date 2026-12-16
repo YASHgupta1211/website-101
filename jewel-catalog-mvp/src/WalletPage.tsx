@@ -8,6 +8,7 @@ const activityLabels: Record<string, string> = {
   demo: 'Demo test credits', welcome: 'Welcome credits', onboarding_email: 'Email verified',
   onboarding_profile: 'Profile completed', onboarding_phone: 'Phone verified',
   onboarding_email_topup: 'Email reward adjustment', onboarding_profile_topup: 'Profile reward adjustment',
+  onboarding_whatsapp: 'WhatsApp welcome', onboarding_whatsapp_topup: 'WhatsApp reward adjustment',
   refund: 'Credit returned',
   purchase: 'Credits purchased', cash_refund: 'Purchase refunded',
 }

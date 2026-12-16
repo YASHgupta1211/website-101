@@ -66,6 +66,7 @@ class SQLiteRepository:
                 if column not in profile_columns:
                     conn.execute(f'ALTER TABLE users ADD COLUMN {column} {declaration}')
             conn.execute('CREATE TABLE IF NOT EXISTS onboarding_emails (email_key TEXT PRIMARY KEY, owner_id TEXT NOT NULL)')
+            conn.execute('CREATE TABLE IF NOT EXISTS onboarding_phones (phone_key TEXT PRIMARY KEY, owner_id TEXT NOT NULL)')
 
         with closing(sqlite3.connect(self.path)) as conn, conn:
             columns = {row[1] for row in conn.execute('PRAGMA table_info(jobs)')}
@@ -99,6 +100,8 @@ class SQLiteRepository:
             conn.executescript(SQLITE_SCHEMA)
         from app.suite_store import initialize_suite
         initialize_suite(self.path)
+        from app.whatsapp_store import initialize_sqlite
+        initialize_sqlite(self.path)
 
     def create_job(self, job):
         columns = ', '.join(job)
@@ -335,7 +338,11 @@ class SQLiteRepository:
 
     def source_in_use(self, location):
         with closing(sqlite3.connect(self.path)) as conn:
-            return bool(conn.execute('SELECT 1 FROM jobs WHERE image_path=? AND deleted_at=0 UNION ALL SELECT 1 FROM mock_sessions WHERE image_path=? LIMIT 1', (location, location)).fetchone())
+            # A WhatsApp chat keeps its photo for "Try again" until the seller moves on.
+            return bool(conn.execute(
+                'SELECT 1 FROM jobs WHERE image_path=? AND deleted_at=0 UNION ALL SELECT 1 FROM mock_sessions WHERE image_path=? '
+                'UNION ALL SELECT 1 FROM whatsapp_conversations WHERE image_path=? LIMIT 1',
+                (location, location, location)).fetchone())
 
     def mark_purged(self, job_id):
         with closing(sqlite3.connect(self.path)) as conn, conn:
@@ -357,10 +364,10 @@ class SQLiteRepository:
             conn.execute(f'INSERT INTO users (uid,{columns}) VALUES (?,{placeholders}) ON CONFLICT(uid) DO UPDATE SET {updates}',
                          (uid, *values.values()))
 
-    def reconcile_onboarding(self, uid, email_key, phone_verified):
+    def reconcile_onboarding(self, uid, email_key, phone_verified, phone_key=None):
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
-            return claim_onboarding_credits(conn, uid, email_key, phone_verified)
+            return claim_onboarding_credits(conn, uid, email_key, phone_verified, phone_key)
 
     def swap_profile_avatar(self, uid, version):
         with closing(sqlite3.connect(self.path)) as conn, conn:

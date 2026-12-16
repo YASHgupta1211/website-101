@@ -15,7 +15,7 @@ The phase-one website focuses on image generation and credits. Premium Catalog r
 | Catalog flow | Upload validation, guided preferences, confirmation, job tracking, comparison/download UI | Enable and evaluate real image generation |
 | Privacy | Verified tokens, tenant-scoped catalogs/leads, consent, private images and generation retention | Operator account/catalog removal process and public-launch policy review |
 | Reliability | SQLite/Supabase records, atomic credits, leased jobs, deletion/retention | Hosted verification, monetary spending limits and operational backups |
-| WhatsApp | Signed webhook verification and authenticated mock conversation | Live media handling, conversation flow, result delivery, onboarding |
+| WhatsApp | Image requests by chat: photo, guided questions, confirm, full-quality file back; one account per number with 2 welcome credits (tested with a fake Meta connection) | Live Meta, Firebase and Supabase checks, SQL 019, production number and message templates |
 
 The app is under development; public hosting, provider delivery and real-device
 installation still require verification. See the [business-suite guide](jewel-catalog-mvp/docs/BUSINESS_SUITE.md)
@@ -33,7 +33,7 @@ for owner onboarding, sharing catalogs, customer leads and deployment requiremen
 - Paginated account-owned creation history, with image previews and status recovery across devices.
 - A responsive ivory, olive, and gold studio interface with custom icons and editorial artwork.
 - Public About Us, three practical product guides and a prepared product-video section, with prerendered HTML and page-specific search metadata.
-- WhatsApp webhook verification, signature validation, and a guided mock conversation.
+- WhatsApp image requests: a seller sends a photo, answers the studio's questions and receives the finished image as a full-quality file (see `jewel-catalog-mvp/docs/WHATSAPP.md`).
 
 About and articles are available at `/about/` and `/learn/`. Set the real public
 `VITE_SITE_URL` before building for deployment to generate canonical URLs and a
@@ -175,7 +175,7 @@ The current service submits the original image and constructed prompt to the ima
 | GET | `/jobs/{job_id}` | Retrieve status |
 | GET | `/jobs/{job_id}/source` | Retrieve the normalized original photo |
 | GET | `/jobs/{job_id}/result` | Download the result of a `completed` job |
-| GET / POST | `/webhooks/whatsapp` | Verify subscription / validate incoming webhook signatures |
+| GET / POST | `/webhooks/whatsapp` | Verify subscription / receive signed messages for the WhatsApp bot |
 
 Use `/docs` to explore the API. Job and profile endpoints require `Authorization: Bearer <Firebase ID token>`. Job routes require verified email or phone ownership; health and signed live webhooks remain public.
 
@@ -201,7 +201,7 @@ The webhook supports verification using `WHATSAPP_VERIFY_TOKEN` and signature va
 
 Authenticated development-only mock endpoints under `/webhooks/whatsapp/mock` allow starting a session, uploading a photo, answering guided questions, and creating a queued job. Use the API documentation with a Firebase bearer token to explore the development flow. The legacy HTML harness has not been updated for authenticated requests. Mock endpoints are disabled with `APP_ENV=production`.
 
-The live webhook does not yet download WhatsApp media, conduct conversations, or deliver generated images. Those steps and Meta production onboarding remain future work.
+With `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` set, the live webhook runs the WhatsApp bot: it downloads the photo, asks the guided questions, reserves one credit on Confirm and sends the result back as a full-quality PNG file. It needs Supabase SQL 019 in the cloud. Setup and the pending live checks are in `jewel-catalog-mvp/docs/WHATSAPP.md`. Meta production onboarding remains future work.
 
 ## Project layout
 
@@ -220,6 +220,7 @@ jewel-catalog-mvp/
   backend/app/worker.py             Queue processing and mock/real generation
   backend/app/services/             Preferences, prompts, and image-edit integration
   backend/app/routers/whatsapp.py    Webhook security and mock conversations
+  backend/app/whatsapp_bot.py       WhatsApp image requests and result delivery
   backend/tests/                    Isolated API and worker checks
   backend/test_pipeline.html        Legacy harness without auth-token support
   docs/AUTH_AND_DEPLOYMENT.md        Firebase setup and launch prerequisites

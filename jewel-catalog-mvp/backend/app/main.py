@@ -35,6 +35,9 @@ from app.public_cache import plans_cache, etag_matches, public_cached_bytes, cac
 from app.routers.suite import router as suite_router, require_studio_access, verified_email_and_phone
 from app.routers.payments import router as payments_router, checkout_enabled, gateway_config, payment_reconciliation_loop
 from app.request_limits import RequestLimits, require_generation_upload
+from app.wallet import contact_key
+from app.whatsapp_accounts import whatsapp_account
+from app.whatsapp_store import whatsapp_enabled
 
 
 @asynccontextmanager
@@ -45,8 +48,13 @@ async def lifespan(app: FastAPI):
     if gateway_config():
         await asyncio.to_thread(check_payment_schema)
         tasks.append(asyncio.create_task(payment_reconciliation_loop()))
+    if whatsapp_enabled():
+        await asyncio.to_thread(check_whatsapp_schema)
     if job_executor() == 'inline':
         tasks.extend([asyncio.create_task(worker_loop()), asyncio.create_task(maintenance_loop())])
+        if whatsapp_enabled():
+            from app.whatsapp_bot import whatsapp_delivery_loop
+            tasks.append(asyncio.create_task(whatsapp_delivery_loop()))
     try:
         yield
     finally:
@@ -130,6 +138,13 @@ def init_db():
     get_repository(DB_PATH).initialize()
 
 
+def check_whatsapp_schema():
+    # Supabase needs SQL 019 before the bot can run; fail at startup instead of mid-chat.
+    if os.getenv('DATA_BACKEND', 'sqlite').strip().lower() == 'supabase':
+        from app.whatsapp_store import SupabaseWhatsAppStore
+        SupabaseWhatsAppStore().check_schema()
+
+
 def check_payment_schema():
     from app.supabase_backend import SupabaseAPI
     SupabaseAPI().rows('credit_orders', {'select': 'id,state', 'limit': '0'})
@@ -172,16 +187,22 @@ def studio_phone_verification_enabled():
 
 def onboarding_eligible(user):
     invited = invited_uids()
-    return bool(user.email_verified and user.email.strip() and not (user.demo or user.local_guest)
-                and (not invited or user.uid in invited))
+    if user.demo or user.local_guest or (invited and user.uid not in invited):
+        return False
+    # A verified email, or a phone number that started on WhatsApp (one account per number).
+    return bool(user.email_verified and user.email.strip()) or whatsapp_account(user)
 
 
 @app.post('/wallet/onboarding')
 def reconcile_onboarding(user: AuthUser = Depends(require_studio_access)):
     if not onboarding_eligible(user):
         raise HTTPException(403, 'Welcome credits require an eligible account with a verified email.')
-    email_key = hashlib.sha256(user.email.strip().lower().encode()).hexdigest()
-    return get_repository(DB_PATH).reconcile_onboarding(user.uid, email_key, verified_email_and_phone(user))
+    phone_verified = bool(re.fullmatch(r'\+[1-9][0-9]{7,14}', user.phone))
+    email_key = (hashlib.sha256(user.email.strip().lower().encode()).hexdigest()
+                 if user.email_verified and user.email.strip() else None)
+    # A number that started on WhatsApp holds the first claim; adding an email later never pays twice.
+    phone_key = contact_key(user.phone) if whatsapp_account(user) else None
+    return get_repository(DB_PATH).reconcile_onboarding(user.uid, email_key, phone_verified, phone_key)
 
 
 @app.post('/wallet/welcome')

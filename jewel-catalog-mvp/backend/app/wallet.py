@@ -51,37 +51,55 @@ def profile_field_checks(name, name_confirmed, city, studio_role, business):
     return checks if studio_role == 'personal' else (*checks, bool(business.strip()))
 
 
-def claim_onboarding_credits(conn, uid, email_key, phone_verified):
-    """Run inside the same write transaction as the wallet ledger updates."""
+def contact_key(value):
+    """SHA-256 key for a normalised email address or E.164 phone number."""
+    import hashlib
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def claim_onboarding_credits(conn, uid, email_key, phone_verified, phone_key=None):
+    """Run inside the same write transaction as the wallet ledger updates.
+
+    The first 2 credits come from a new email or a new phone number (WhatsApp), each usable
+    once and never both on one account; the profile milestone tops the account up to 5.
+    Mirrors catalog_reconcile_contact_credits in Supabase migration 019.
+    """
     entries = dict(conn.execute(
         """SELECT kind, SUM(amount) FROM wallet_entries
            WHERE owner_id=? AND kind IN ('welcome','onboarding_email','onboarding_profile','onboarding_phone',
-                                        'onboarding_email_topup','onboarding_profile_topup')
+                                        'onboarding_whatsapp','onboarding_email_topup','onboarding_profile_topup',
+                                        'onboarding_whatsapp_topup')
            GROUP BY kind""",
         (uid,),
     ))
-    conn.execute('INSERT OR IGNORE INTO onboarding_emails(email_key,owner_id) VALUES (?,?)', (email_key, uid))
-    own_email = conn.execute('SELECT owner_id FROM onboarding_emails WHERE email_key=?', (email_key,)).fetchone()[0] == uid
+    own_email = own_phone = False
+    if email_key:
+        conn.execute('INSERT OR IGNORE INTO onboarding_emails(email_key,owner_id) VALUES (?,?)', (email_key, uid))
+        own_email = conn.execute('SELECT owner_id FROM onboarding_emails WHERE email_key=?', (email_key,)).fetchone()[0] == uid
+    if phone_key:
+        conn.execute('INSERT OR IGNORE INTO onboarding_phones(phone_key,owner_id) VALUES (?,?)', (phone_key, uid))
+        own_phone = conn.execute('SELECT owner_id FROM onboarding_phones WHERE phone_key=?', (phone_key,)).fetchone()[0] == uid
     if 'welcome' in entries:
-        return {'milestones': dict.fromkeys(('email', 'profile', 'phone'), 'legacy'),
+        return {'milestones': dict.fromkeys(('email', 'whatsapp', 'profile', 'phone'), 'legacy'),
                 'awarded': 0, 'profile_credits_remaining': 0}
 
     # Use lifetime welcome awards, including retired phone rewards, even after credits are spent.
     previously_awarded = sum(entries.values())
     profile_earned = 'onboarding_profile' in entries and previously_awarded >= WELCOME_CREDITS
     milestones = {
-        'email': 'earned' if own_email else 'already_used',
+        'email': 'earned' if own_email else 'already_used' if email_key else 'unavailable',
+        'whatsapp': 'earned' if own_phone else 'already_used' if phone_key else 'unavailable',
         'profile': 'earned' if profile_earned else 'pending',
         'phone': 'earned' if 'onboarding_phone' in entries else 'unavailable',
     }
-    if not own_email:
+    if not (own_email or own_phone):
         return {'milestones': milestones, 'awarded': 0, 'profile_credits_remaining': 0}
 
     profile = conn.execute(
         'SELECT name, name_confirmed, city, studio_role, business FROM users WHERE uid=?',
         (uid,),
     ).fetchone()
-    targets = [('onboarding_email', EMAIL_WELCOME_CREDITS)]
+    targets = [('onboarding_email' if own_email else 'onboarding_whatsapp', EMAIL_WELCOME_CREDITS)]
     if phone_verified and profile and all(profile_field_checks(*profile)):
         milestones['profile'] = 'earned'
         targets.append(('onboarding_profile', WELCOME_CREDITS))

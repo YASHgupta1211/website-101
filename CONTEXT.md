@@ -1,6 +1,6 @@
 # Current Implementation Context
 
-Updated: 15 December 2026 (India time), on branch `launch-prep`. The latest
+Updated: 16 December 2026 (India time), on branch `main`. The latest
 session is summarised first. Older sections below are earlier history.
 
 Read [AGENTS.md](AGENTS.md) for development rules and
@@ -18,6 +18,63 @@ On 16 December 2026 the work computer pulled `main` at `c30cb9d` (`launch-prep` 
 - It confirmed that all 236 backend tests, `npm run build` and `check:content` pass.
 
 The "Resuming" runtime named below exists only on the personal computer.
+
+## Handoff: WhatsApp image requests (16 December 2026, work computer)
+
+Built on the work computer. It has **not** been run against Meta, Firebase or Supabase. Full
+guide: [docs/WHATSAPP.md](jewel-catalog-mvp/docs/WHATSAPP.md).
+
+What the owner agreed (via `/clarify`):
+- **Provider:** the Meta Cloud API.
+- **Accounts:** one account per phone number, created on the first WhatsApp message. It gets 2
+  welcome credits, and the bot tells the seller to complete their profile on the website for 3
+  more.
+- **Questions:** a short guided flow (piece, shot, worn or product follow-ups, size), with
+  Surprise me.
+- **Requests:** one image per request, 1 credit.
+- **Results:** sent as a full-quality PNG **document** (no WhatsApp compression), with a history
+  link.
+
+Changes:
+- **Backend:**
+  - new `app/whatsapp_bot.py`, `app/whatsapp_store.py`, `app/whatsapp_accounts.py`,
+    `app/services/whatsapp_conversation.py` and `app/services/whatsapp_api.py`;
+  - the webhook handles messages in the background, and a delivery loop runs inline (Celery
+    task `jewel.whatsapp_deliver`);
+  - phone-number welcome claims added in `wallet.py` and `persistence.py`;
+  - website access for WhatsApp accounts in `suite.py` and `main.py`;
+  - a startup check that the WhatsApp settings are complete, in `job_policy.py`.
+- **Database:** new `supabase/migrations/019_whatsapp_accounts.sql`, with the same tables in
+  SQLite. Existing email claims now also count WhatsApp awards, so no account gets both.
+- **Website:** phone sign-ins can claim welcome credits (`AuthContext.tsx`), and the wallet shows
+  "WhatsApp welcome" entries.
+- **Settings:** `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` added to
+  `backend/.env.example`. The bot stays off while they are empty.
+- **Tests:**
+  - `tests/test_whatsapp_flow.py` (11 tests, fake Meta connection);
+  - `tests/check_postgres_whatsapp.mjs` (PGlite, **not run**: PGlite isn't installed on the
+    work computer);
+  - one existing test updated for the new `whatsapp` milestone field.
+
+Verification on the work computer:
+- All 247 backend tests pass on a clean full run.
+- `test_launch_policy`'s 10-upload timing test is load-sensitive. It timed out once while the
+  website build ran at the same time, and once more when run alone.
+- `npm run build` and `check:content` pass.
+
+**Next on the personal computer:** the step-by-step checklist
+[PERSONAL_COMPUTER_STEPS.md](PERSONAL_COMPUTER_STEPS.md). Ask Claude to "Follow
+PERSONAL_COMPUTER_STEPS.md". `scripts/temporary_share.py` gained `--whatsapp`, which keeps the
+Meta settings, checks SQL 019 and prints the webhook address. Without it, the share link and
+`free_test.py` clear all four WhatsApp settings. In short:
+1. Run the PGlite checker.
+2. Apply SQL 019.
+3. Set up the Meta app with its test number, and start a share link.
+4. Message the bot. Try a product request, a worn request and Surprise me, plus change, cancel
+   and new, a failure, and the no-credits message.
+5. Make one deliberate real image and check that the PNG file arrives at full size.
+6. Sign in on the website with the same number, and check that completing the profile adds 3
+   credits.
 
 ## Handoff: latest work (15 December 2026)
 

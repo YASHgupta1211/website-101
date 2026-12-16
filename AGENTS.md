@@ -21,6 +21,8 @@ The project is worked on from two Windows computers that share this GitHub repos
 
 When work ends on the work computer, update the handoff in `CONTEXT.md`. Say what changed and what still needs testing on the personal computer. Never describe untested changes as verified.
 
+Pending personal-computer tasks are listed step by step in `PERSONAL_COMPUTER_STEPS.md` at the repository root. On the personal computer, start there when asked what to do next. Update or delete it once its steps pass.
+
 The project skill `/clarify` (`.claude/skills/clarify/SKILL.md`) asks the owner short questions before a vague or risky task starts. It is committed, so both computers have it.
 
 ## Commands
@@ -62,8 +64,17 @@ Product:
 ## Current behavior (verified 11 December 2026)
 
 - Studio: `ProductStudio.tsx` takes one product photo with multiple shot styles and submits through `POST /batches`. Uploads are JPG/PNG up to 5 MB; WebP is also accepted (photos, profile and shop pictures) but deliberately not mentioned in customer-facing text.
-- Welcome credits: 2 for a verified email, 3 more after a completed profile and verified phone (SQL 017).
-- Supabase migrations run 001-017; live application of 008-017 is not confirmed.
+- Welcome credits: 2 for a verified email **or** a new WhatsApp number (once each, never both on one account), then 3 more after a completed profile and verified phone (SQL 017, extended by 019).
+- Supabase migrations run 001-019; live application of 008-019 is not confirmed.
+
+## WhatsApp image requests (built 16 December 2026, not yet checked live)
+
+See `jewel-catalog-mvp/docs/WHATSAPP.md`. The code is in `app/whatsapp_bot.py`, `app/services/whatsapp_conversation.py`, `app/services/whatsapp_api.py` and `app/whatsapp_store.py`.
+- **Accounts:** one account per phone number. The backend finds or creates the Firebase user for the sending number, so a later phone-code sign-in on the website opens the same account. Never merge accounts automatically.
+- **Questions:** the chat asks the website studio's questions and builds the brief through `CatalogPreferences`. Keep the options in step with `src/StudioTiles.tsx`.
+- **Credits:** one photo, one shot, one image, one credit, reserved only on Confirm, with the idempotent key `whatsapp-<request id>`. Failures refund through the wallet triggers. Try again always needs a fresh Confirm.
+- **Delivery:** results go back as a full-quality PNG **document**, never a compressed image message. Deliveries are claimed on the chat row so they are not sent twice.
+- **Safety:** keep the signature check, the one-time handling of each message id, and the no-logging of message text or numbers. The bot is off unless `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` are set. Supabase then requires SQL 019, with no fallback.
 
 ## Style, verification and commits
 
