@@ -9,6 +9,18 @@ client delivery; jewellery accuracy is the priority. The app lives in `jewel-cat
 feature. Status: `CONTEXT.md`. Design: `ARCHITECTURE.md`. Feature details:
 `jewel-catalog-mvp/docs/*.md`.
 
+## Two computers: develop here, test on the personal computer
+
+The project is worked on from two Windows computers that share this GitHub repository.
+- **Work computer** (Windows user `y.z.gupta`, folder `Desktop\website-101`): development only.
+  - Edit code and docs, and commit and push when the owner asks.
+  - Leave the machine's setup as it is: do not copy or create `.env` / `backend/.env`, add secrets, or change installed tools.
+  - Do not start the app, the free-test launcher, temporary share links, browser checks or anything that touches live Supabase/Firebase.
+  - Offline compile checks (`npm run build`, backend unit tests) are allowed. They use no secrets and make no paid calls.
+- **Personal computer:** has the `.env` files and the local test runtimes. All running, manual testing and live checks happen there.
+
+When work ends on the work computer, update the handoff in `CONTEXT.md`. Say what changed and what still needs testing on the personal computer. Never describe untested changes as verified.
+
 ## Commands
 
 - Frontend (`jewel-catalog-mvp/`): `npm ci`, `npm run dev`, `npm run build`,

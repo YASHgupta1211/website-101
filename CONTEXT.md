@@ -7,6 +7,18 @@ Read [AGENTS.md](AGENTS.md) for development rules and
 [ARCHITECTURE.md](ARCHITECTURE.md) for system design. Paths below are relative to
 `jewel-catalog-mvp/` unless stated otherwise.
 
+## Working setup (16 December 2026)
+
+Development now also happens on a second computer, the work computer. See "Two computers" in [AGENTS.md](AGENTS.md).
+- **Work computer:** code changes only. It has no `.env` files and no live access, and nothing is run or tested there.
+- **Personal computer:** all testing happens there.
+
+On 16 December 2026 the work computer pulled `main` at `c30cb9d` (`launch-prep` already merged).
+- It installed the dependencies.
+- It confirmed that all 236 backend tests, `npm run build` and `check:content` pass.
+
+The "Resuming" runtime named below exists only on the personal computer.
+
 ## Handoff: latest work (15 December 2026)
 
 Committed as `e9bc004` on `launch-prep` and pushed to origin, together with `e3c7a30`. It is not merged to `main`.
