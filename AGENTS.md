@@ -21,6 +21,8 @@ The project is worked on from two Windows computers that share this GitHub repos
 
 When work ends on the work computer, update the handoff in `CONTEXT.md`. Say what changed and what still needs testing on the personal computer. Never describe untested changes as verified.
 
+The project skill `/clarify` (`.claude/skills/clarify/SKILL.md`) asks the owner short questions before a vague or risky task starts. It is committed, so both computers have it.
+
 ## Commands
 
 - Frontend (`jewel-catalog-mvp/`): `npm ci`, `npm run dev`, `npm run build`,
