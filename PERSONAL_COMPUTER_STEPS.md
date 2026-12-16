@@ -1,17 +1,26 @@
-# Next steps on the personal computer: WhatsApp image requests
+# Next steps on the personal computer
 
-Written on 16 December 2026, from the work computer. The WhatsApp bot is built and passes its
-automated tests, but it has never talked to the real Meta, Firebase or Supabase services.
-These steps do that. Work through them in order.
+Written on 16 December 2026, from the work computer. Two pieces of work are built and pass their
+automated tests but have not been tried for real:
+
+- **Part A: WhatsApp image requests** (steps 1–9). The bot has never talked to the real Meta,
+  Firebase or Supabase services.
+- **Part B: the image prompt upgrade** (steps B1–B6). No real image has been made with the new
+  prompt, the larger sizes or the quality setting.
+
+Step 1 is shared, so do it first. Then do Part A and Part B in either order.
 
 **Easiest way:** open Claude Code in this project and say *"Follow PERSONAL_COMPUTER_STEPS.md"*.
 Claude will run the commands and walk you through the parts only you can do (Meta, Supabase,
-your phone).
+your phone, judging images).
 
-Background: [jewel-catalog-mvp/docs/WHATSAPP.md](jewel-catalog-mvp/docs/WHATSAPP.md). Status:
-"Handoff: WhatsApp image requests" in [CONTEXT.md](CONTEXT.md).
+Background: [jewel-catalog-mvp/docs/WHATSAPP.md](jewel-catalog-mvp/docs/WHATSAPP.md) and
+[jewel-catalog-mvp/docs/IMAGE_PROMPT.md](jewel-catalog-mvp/docs/IMAGE_PROMPT.md). Status: the
+"Handoff" sections in [CONTEXT.md](CONTEXT.md).
 
 ---
+
+# Part A: WhatsApp image requests
 
 ## 1. Get the latest code (about 5 minutes)
 
@@ -26,7 +35,7 @@ uv sync
 uv run python -B -m unittest discover -s tests
 ```
 
-**Expected:** `Ran 247 tests … OK`. The `test_launch_policy` upload-timing test can time out when
+**Expected:** `Ran 260 tests … OK`. The `test_launch_policy` upload-timing test can time out when
 the computer is busy; run it again if that is the only failure.
 
 ## 2. Check the new database migration offline (free, about 2 minutes)
@@ -167,3 +176,115 @@ everything passes, this file can be deleted.
 - **"not available on WhatsApp yet":** the link was started with `--email-only` or `--demo`.
 - **`WhatsAppError` in `api.log`:** most often the temporary token has expired (24 hours), or the
   Phone number ID is wrong. Make a new token, or use a permanent one.
+
+---
+
+# Part B: the image prompt upgrade
+
+What changed:
+- **Photo check:** it now also describes the piece (metal, stones, finish, style, size, pair or set,
+  and clutter to remove).
+- **Prompt:** it uses that description to light each material correctly, clean up the photo, keep
+  the true size, follow gravity, keep the whole piece sharp and avoid common AI mistakes.
+- **Image size:** images are generated a little larger and only ever shrunk.
+- **New settings:** `IMAGE_QUALITY` chooses the quality, and every real image logs its token count.
+
+Details: [jewel-catalog-mvp/docs/IMAGE_PROMPT.md](jewel-catalog-mvp/docs/IMAGE_PROMPT.md).
+
+## B1. Read the new prompts (free, 5 minutes)
+
+From `jewel-catalog-mvp/`:
+
+```powershell
+backend/.venv/Scripts/python.exe scripts/preview_prompts.py
+```
+
+**Expected:** five prompts (temple necklace, diamond ring, pearl earrings, polki set, oxidised
+payal), each 380–620 words. Read one or two. If any wording looks wrong for your customers, note
+it for Claude.
+
+## B2. Get some test photos ready (you)
+
+Pick **5 real product photos** of different kinds: one gold piece, one diamond or CZ piece, one
+pearl piece, one polki or kundan piece, and one oxidised silver piece. Ordinary phone photos are
+fine. One with a price tag or a hand in it is a useful test.
+
+## B3. Make real images at the default quality (billed, about $1 / ₹90)
+
+1. In `jewel-catalog-mvp/backend/.env`, add `IMAGE_QUALITY=high`, or leave it out, since high is
+   the default.
+2. From `jewel-catalog-mvp/`, start the local site with real images:
+
+   ```powershell
+   backend/.venv/Scripts/python.exe scripts/free_test.py --real-images
+   ```
+
+3. For each photo, make **3 looks**: White Background, Studio, and one worn style (Modern Wear or
+   Indian Bridal). Use the Catalogue size. That is 15 images, about $0.065 each.
+
+Check each image:
+- [ ] The piece is identical to the photo: same stones, count, motifs and shape.
+- [ ] The metal colour is true: gold not brassy or orange, silver not blue.
+- [ ] Polki and kundan look flat and glassy, not sparkly like diamonds. Pearls have a soft glow.
+- [ ] Oxidised silver keeps its dark recesses and is not polished bright.
+- [ ] Price tags, hands, boxes and threads from the photo are gone.
+- [ ] Small pieces stay small on the model and are not enlarged.
+- [ ] Chains, earrings and payals hang naturally, and the ring sits at the base of the finger.
+- [ ] Nothing is added on the model: a single kada stays single, studs stay studs, a long
+      necklace keeps its length, and a necklace photographed with its earrings is worn alone.
+- [ ] For a ring photographed on a hand: the model's hand is still there in worn shots, with the
+      ring on it.
+- [ ] The whole piece is sharp. There is no plastic or CGI look, and no extra jewellery.
+
+## B4. Check what the images actually cost (free, 5 minutes)
+
+The newest run folder is in `jewel-catalog-mvp/backend/backups/free-test-runtime/`. Open its
+`backend.log` and find the lines with `jewel.image_usage`. Each one looks like:
+
+```
+jewel.image_usage job=… model=gpt-image-2.5-sunburst quality=high size=1152x1536 input_text=… input_image=… output=… total=… estimated_usd=0.0650
+```
+
+**Expected for Catalogue at high:** about 1,600 `output` tokens and about $0.065. Give Claude a
+few of these lines; they hold no private data.
+
+To see what the photo check said about each piece, run this from `jewel-catalog-mvp/`:
+
+```powershell
+$run = Get-ChildItem backend/backups/free-test-runtime -Directory | Sort-Object LastWriteTime | Select-Object -Last 1
+backend/.venv/Scripts/python.exe -c "import sqlite3,sys; [print(r[0]) for r in sqlite3.connect(sys.argv[1]).execute('select photo_check from jobs where photo_check is not null order by rowid desc limit 5')]" (Join-Path $run.FullName 'jobs.db')
+```
+
+**Expected:** each line has `"decision": "clear"` and a `"profile"` with `metal`, `stones` and so
+on. Check that the metal and stones match your pieces. If they are often wrong, tell Claude;
+`VISION_MODEL` can be changed to a stronger model.
+
+## B5. Compare higher quality and the newer model (billed, you decide how many)
+
+Repeat **2 or 3 of the same looks** from B3 after each of these changes. Stop the script with
+Ctrl+C and start it again after editing `.env`:
+
+1. `IMAGE_QUALITY=xhigh`: about $0.10 per Catalogue image.
+2. `IMAGE_QUALITY=max`: about $0.21 per Catalogue image.
+3. `IMAGE_QUALITY=high` with `IMAGE_MODEL=gpt-image-2.6-sunburst`: OpenAI's newer model. Its
+   price is unknown. The log shows its tokens but no dollar estimate, because only 2.5 prices are
+   known.
+
+Compare the detail: prongs, chain links, stone edges, skin. Also compare the cost in the log
+lines. Then choose the quality and model to keep, and leave those values in `.env`.
+
+## B6. Tell Claude what happened
+
+Report:
+- which quality and model you chose;
+- any image that broke a B3 check, with the look and what went wrong;
+- a few `jewel.image_usage` lines.
+
+**If something goes wrong:**
+- **Every real image fails right away:** the larger sizes are new and OpenAI's size rules for
+  this model aren't fully documented. Check `backend.log` for an error about `size`. The credit is
+  refunded automatically. Give Claude the error line.
+- **The site won't start and mentions `IMAGE_QUALITY`:** the value isn't one of low, medium,
+  high, xhigh, max or auto.
+- **A timeout at xhigh or max:** these can take several minutes. The app waits up to 4 minutes
+  for xhigh and 5 for max. Tell Claude if they still time out.

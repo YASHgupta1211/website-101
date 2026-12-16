@@ -127,15 +127,17 @@ def main():
                 'VITE_FIREBASE_AUTH_EMULATOR_URL': 'http://127.0.0.1:9099'}
     backend_env = dict(common)
     if args.real_images:
-        # Read only the image key/model into memory. Never pass it to Vite, the
-        # emulator, command-line arguments, logs or a new credentials file.
+        # Read only the image key, model and quality into memory. Never pass the key to Vite,
+        # the emulator, command-line arguments, logs or a new credentials file.
         settings = json.loads(subprocess.check_output([str(python), '-c',
-            "import json; from dotenv import dotenv_values; v=dotenv_values('.env'); print(json.dumps({k:v.get(k,'') for k in ('OPENAI_API_KEY','IMAGE_MODEL')}))"],
+            "import json; from dotenv import dotenv_values; v=dotenv_values('.env'); print(json.dumps({k:v.get(k,'') for k in ('OPENAI_API_KEY','IMAGE_MODEL','IMAGE_QUALITY')}))"],
             cwd=ROOT / 'backend', text=True))
         key = settings.get('OPENAI_API_KEY') or os.getenv('OPENAI_API_KEY', '')
         if not key:
             raise RuntimeError('Configure OPENAI_API_KEY in backend/.env before enabling real images.')
-        backend_env.update(GENERATION_MODE='real', OPENAI_API_KEY=key, IMAGE_MODEL=settings.get('IMAGE_MODEL') or 'gpt-image-2.5-sunburst')
+        backend_env.update(GENERATION_MODE='real', OPENAI_API_KEY=key,
+                           IMAGE_MODEL=settings.get('IMAGE_MODEL') or 'gpt-image-2.5-sunburst',
+                           IMAGE_QUALITY=settings.get('IMAGE_QUALITY') or 'high')
     processes, logs = [], []
 
     def start(name, command, directory, env):

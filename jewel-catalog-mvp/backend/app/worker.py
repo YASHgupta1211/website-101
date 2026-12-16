@@ -60,6 +60,9 @@ def process_saved_job(job):
                 repository.finish_job(job_id, token, 'failed', 'PHOTO_' + check['decision'].upper())
                 return
             preferences['visual_evidence'] = check['features']
+            if check.get('profile'):
+                # Server-side only: what the piece is made of, so the brief lights it correctly.
+                preferences['piece_profile'] = check['profile']
             if surprise and check.get('concept'):
                 # Server-side only, like variation_seed: clients can never send it.
                 preferences['surprise_concept'] = check['concept']

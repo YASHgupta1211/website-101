@@ -53,8 +53,9 @@ link billing, send SMS or use Supabase. New launches start fresh demo storage un
 
 ## Test with real generated images
 
-With `OPENAI_API_KEY` and the intended `IMAGE_MODEL` configured in `backend/.env`,
-stop the demo launcher with Ctrl+C, then run:
+With `OPENAI_API_KEY` and the intended `IMAGE_MODEL` configured in `backend/.env`
+(and optionally `IMAGE_QUALITY`, default `high`), stop the demo launcher with Ctrl+C,
+then run:
 
 ```powershell
 npm.cmd run dev:test-images

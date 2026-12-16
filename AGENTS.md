@@ -76,6 +76,13 @@ See `jewel-catalog-mvp/docs/WHATSAPP.md`. The code is in `app/whatsapp_bot.py`, 
 - **Delivery:** results go back as a full-quality PNG **document**, never a compressed image message. Deliveries are claimed on the chat row so they are not sent twice.
 - **Safety:** keep the signature check, the one-time handling of each message id, and the no-logging of message text or numbers. The bot is off unless `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` are set. Supabase then requires SQL 019, with no fallback.
 
+## Image prompt (upgraded 16 December 2026, not yet checked with real images)
+
+See `jewel-catalog-mvp/docs/IMAGE_PROMPT.md`. The code is in `app/services/prompt_builder.py`, `recognition.py` and `image_generation.py`.
+- **Photo check:** the check also returns a description of the piece (`PieceProfile`: metal, stones, finish, style, scale, pair or set, clutter to remove). It is saved in `photo_check` and passed to the brief server-side only, as `piece_profile`. Keep every field a fixed list, and keep a general fallback for older checks.
+- **Brief:** the brief keeps the priority order, PRODUCT, then CUSTOMER CHOICES, then ART DIRECTION. Material lighting, cleanup, gravity and the finish standard support those sections and never override a customer's choice. No brief line may imply a shape, count, length or extra piece the reference doesn't show: no "stack", "pair" or "dangling" unless the photo check said so. Keep the word caps tested in `test_prompt_variety.py`, and preview changes for free with `scripts/preview_prompts.py`.
+- **Image request:** generation sizes in `EXPORT_SIZES` stay at or above the export size, in the same ratio and in multiples of 16. `IMAGE_QUALITY` defaults to `high`. Each real image logs token counts to `jewel.image_usage`, never the prompt or seller details.
+
 ## Style, verification and commits
 
 - TypeScript: two spaces, single quotes, no semicolons, strict checks. Python: four spaces, snake_case. Match surrounding code.

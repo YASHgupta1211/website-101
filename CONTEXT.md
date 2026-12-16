@@ -19,6 +19,106 @@ On 16 December 2026 the work computer pulled `main` at `c30cb9d` (`launch-prep` 
 
 The "Resuming" runtime named below exists only on the personal computer.
 
+## Handoff: image prompt upgrade (16 December 2026, work computer)
+
+Built on the work computer. **No real image has been made with it.** Full description:
+[docs/IMAGE_PROMPT.md](jewel-catalog-mvp/docs/IMAGE_PROMPT.md).
+
+The owner's goal: professional, studio-level images every time. Through `/clarify` the owner chose:
+- the photo check describes the piece;
+- quality becomes a setting and images are never enlarged;
+- "premium and safe" random picks;
+- professional retouching that keeps intentional finishes.
+
+**Cost estimate given to the owner (unverified, from a third-party token formula):** a Catalogue
+image at `high` goes from about $0.058 to about $0.065. Expect about $0.103 at `xhigh` and about
+$0.212 at `max`. Customers still pay 1 credit per image.
+
+Changes:
+- **Photo check (`recognition.py`):**
+  - The same single vision call now also returns `profile` (`PieceProfile`: metal, finishes,
+    stones, style, scale, shown as, items to remove), from fixed lists in a strict schema.
+  - The features text is now asked to describe what must be reproduced, with counts only when
+    certain.
+  - The description is saved in the existing `photo_check` text, so there is no migration.
+- **Worker:** passes the description to the brief as server-side `piece_profile`. Clients can't
+  send it, because `CatalogPreferences` forbids extra fields.
+- **Prompt (`prompt_builder.py`):**
+  - It opens by naming the result.
+  - PRODUCT gains:
+    - framing closer instead of enlarging;
+    - pair, set and stack rules;
+    - "the image wins" over the observed-features note;
+    - take only the piece and remove the clutter;
+    - the catalogue retouch standard, which keeps oxidised, antique, matte and hammered finishes.
+  - A new MATERIALS AND CAMERA section:
+    - light lines only for the piece's metal and stones, or one general line without a
+      description;
+    - a background-contrast line;
+    - the camera: macro look and focus-stacked sharpness for product shots; 85, 105 or 135mm at
+      f/5.6 for worn shots;
+    - gravity and contact per jewellery type.
+  - MODEL gains a styling rule for each wearing site.
+  - FINISH lists common AI mistakes.
+  - Surprise me gets the same standard.
+  - Removed picks: mid-laugh, closed eyes, the 50mm lens and the hard spotlight (rewritten).
+  - Picks skipped by material: hard light for pearls, polki, kundan, enamel and cabochons; dark
+    light and Midnight for oxidised silver; open warm sand for gold.
+  - Open outfits are narrowed by the piece's style within the shot style.
+- **Image request (`image_generation.py`, `preferences.py`):**
+  - Generation canvases are now at or above the export size: Catalogue 1152×1536, Post 1152²,
+    Lookbook 2048×1152, Story 1152×2048. Images are only ever shrunk.
+  - New `IMAGE_QUALITY` setting (default `high`), checked in `validate_deployment`.
+  - The timeout is 150 seconds, 240 for xhigh and 300 for max (it was 90).
+  - Each real image logs one `jewel.image_usage` line: job ID, model, quality, size, token
+    counts and an estimated dollar cost for gpt-image-2.5 models. It never includes the prompt or
+    seller details.
+- **Scripts:** new free `scripts/preview_prompts.py`, with five sample pieces and no network.
+  `free_test.py --real-images` now passes `IMAGE_QUALITY`.
+- **Docs and tests:**
+  - Updated `docs/IMAGE_PROMPT.md`, `docs/FREE_TESTING.md`, `.env.example` and `AGENTS.md`.
+  - The word caps rose from 260/390 to 430/580 for product and worn briefs, and to 560 for
+    Surprise me. Today's briefs run about 417, 567 and 552 words without a description, and 380–620
+    words with one.
+  - New tests are in `test_prompt_variety.py` (`PieceAwareBriefTests`) and
+    `test_studio_exports.py`. The 260-word cap in `test_catalog_flow.py` now matches 430.
+
+Fixes from `/code-review` (same day, before any commit):
+- **Accuracy:** the gravity lines no longer imply a stack of bangles, dangling earrings or a
+  collarbone-length necklace. A set line appears only for the Jewellery Set type.
+- **Cleanup and retouch:** the cleanup line keeps the model's own hands in worn shots. The retouch
+  always keeps intentional finishes, including the patina a temple, antique or oxidised piece
+  implies.
+- **Photo check text:** it puts the attachment first and is saved up to 1,000 characters, cut at
+  a word boundary (it was 800, cut mid-word).
+- **Priorities and filters:**
+  - The opening says MATERIALS AND CAMERA works within the customer's choices.
+  - The contrast line appears only for picked settings with visible metal.
+  - The light filters use named constants, not list positions.
+  - Dark and sand filters work on individual sets.
+- **Camera, cost log and doc:** Macro has its own camera line. The cost estimate covers exact
+  model names only. The doc says how mock briefs differ from real ones.
+
+Verification on the work computer:
+- All 260 backend tests pass.
+- The photo-check schema converts to OpenAI's strict format offline.
+- The preview script runs.
+
+**Not verified:**
+- Image quality.
+- Real token counts and cost.
+- Whether the provider accepts the larger sizes. The size rules for gpt-image-2.5 aren't fully
+  documented.
+- How often the vision model describes the piece correctly.
+
+**Next on the personal computer:** Part B of
+[PERSONAL_COMPUTER_STEPS.md](PERSONAL_COMPUTER_STEPS.md):
+1. Read the previews.
+2. Make 15 real images (5 kinds of piece × 3 looks) and check them.
+3. Read the token lines and the saved descriptions.
+4. Compare xhigh, max and `gpt-image-2.6-sunburst`.
+5. Report back.
+
 ## Handoff: WhatsApp image requests (16 December 2026, work computer)
 
 Built on the work computer. It has **not** been run against Meta, Firebase or Supabase. Full

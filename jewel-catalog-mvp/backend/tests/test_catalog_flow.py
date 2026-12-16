@@ -184,7 +184,8 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('same counts, order, spacing', prompt)
             self.assertIn('- Light and mood: ', prompt)
             self.assertNotIn('\nMODEL:\n', prompt)
-            self.assertLess(len(prompt.split()), 260)
+            # The product-brief cap in test_prompt_variety.py (PRODUCT_CAP).
+            self.assertLessEqual(len(prompt.split()), 430)
 
     async def test_model_framing_and_skin_override_every_destination(self):
         from app.services.prompt_builder import build_catalog_prompt

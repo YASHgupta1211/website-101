@@ -101,6 +101,8 @@ def validate_deployment():
     mode = os.getenv('GENERATION_MODE', 'mock')
     if mode not in ('mock', 'real'):
         raise ValueError('GENERATION_MODE must be mock or real.')
+    from app.services.image_generation import image_quality
+    image_quality()
     if email_only_pilot() and (not invited_uids() or os.getenv('CHECKOUT_ENABLED') == '1'):
         raise ValueError('The email-only pilot requires an invite list and disabled checkout.')
     limits = PilotLimits.from_env()

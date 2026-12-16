@@ -47,12 +47,13 @@ WARDROBE_LOOKS = {
                         'Male': 'Punjabi look: a kurta-pajama with a Nehru jacket and a neatly tied turban or styled hair.'},
 }
 MODEL_WISH_GROUPS = {'wardrobe', 'pose'}
-# Provider canvases use multiples of 16. Each matches the final export ratio.
+# (provider canvas, final export). Canvases use multiples of 16, match the export ratio and are never
+# smaller than the export, so results are only ever shrunk; enlarging would soften prongs and chain links.
 EXPORT_SIZES = {
-    "Catalogue": ((960, 1280), (1080, 1440)),
-    "Instagram Post": ((1024, 1024), (1080, 1080)),
-    "Lookbook": ((1792, 1008), (1920, 1080)),
-    "Instagram Story": ((1008, 1792), (1080, 1920)),
+    "Catalogue": ((1152, 1536), (1080, 1440)),
+    "Instagram Post": ((1152, 1152), (1080, 1080)),
+    "Lookbook": ((2048, 1152), (1920, 1080)),
+    "Instagram Story": ((1152, 2048), (1080, 1920)),
     "WhatsApp Catalog": ((1024, 1024), (1024, 1024)),
 }
 
