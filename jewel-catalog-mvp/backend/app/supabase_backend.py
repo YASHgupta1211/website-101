@@ -81,11 +81,18 @@ class SupabaseRepository:
         self.api = SupabaseAPI()
 
     def initialize(self):
-        for table in ('jobs', 'users', 'mock_sessions'):
-            self.api.rows(table, {'select': 'job_id,request_key,lease_token,deleted_at' if table == 'jobs' else '*', 'limit': '0'})
+        for table, columns in {
+            'jobs': 'job_id,request_key,lease_token,deleted_at,photo_check',
+            'users': 'uid,city,studio_role,age_range,name_confirmed,avatar_version',
+            'mock_sessions': 'session_id',
+        }.items():
+            self.api.rows(table, {'select': columns, 'limit': '0'})
         bucket = self.api.request('GET', '/storage/v1/bucket/' + quote(self.api.bucket, safe='')).json()
         if bucket.get('public') is not False:
             raise DataStoreError('The configured Supabase bucket must be private.')
+        self.api.rows('shop_entitlements', {'select': 'shop_id,expires_at', 'limit': '0'})
+        if os.getenv('GENERATION_MODE', 'mock') == 'real':
+            self.api.rows('generation_dispatch', {'select': 'id,next_at', 'limit': '0'})
 
     def create_job(self, job):
         self.api.insert('jobs', job)
@@ -108,6 +115,14 @@ class SupabaseRepository:
         return self.api.rows('jobs', {'select': '*', 'batch_id': f'eq.{batch_id}', 'owner_id': f'eq.{owner}',
             'deleted_at': 'eq.0', 'order': 'created_at.asc,job_id.asc', 'limit': '40'})
 
+    def change_photo_check(self, job, previous, value):
+        group = 'batch_id' if job.get('batch_id') else 'job_id'
+        rows = self.api.request('PATCH', '/rest/v1/jobs',
+            params={'owner_id': f"eq.{job['owner_id']}", group: f'eq.{job[group]}',
+                    'photo_check': 'is.null' if previous is None else f'eq.{previous}', 'select': 'job_id'},
+            headers={'Prefer': 'return=representation'}, json={'photo_check': value}).json()
+        return bool(rows)
+
     def activate_batch(self, batch_id, owner):
         self.api.request('POST', '/rest/v1/rpc/catalog_activate_batch', json={'p_batch_id': batch_id, 'p_owner': owner})
 
@@ -125,6 +140,14 @@ class SupabaseRepository:
 
     def claim_job(self, job_id=None, lease_seconds=120):
         return self.api.request('POST', '/rest/v1/rpc/catalog_claim', json={'p_job_id': job_id, 'p_lease_seconds': lease_seconds}).json()
+
+    def claim_generation_job(self, job_id, limits):
+        return self.api.request('POST', '/rest/v1/rpc/catalog_provider_claim', json={
+            'p_job_id': job_id, 'p_concurrency': limits.concurrency, 'p_interval': limits.interval}).json()
+
+    def retry_rate_limited_job(self, job_id, token, delay, exhausted=False):
+        return self.api.request('POST', '/rest/v1/rpc/catalog_provider_retry', json={
+            'p_job_id': job_id, 'p_token': token, 'p_delay': delay, 'p_exhausted': exhausted}).json()
 
     def renew_lease(self, job_id, token, lease_seconds=120):
         return self.api.request('POST', '/rest/v1/rpc/catalog_renew', json={'p_job_id': job_id, 'p_token': token, 'p_lease_seconds': lease_seconds}).json()
@@ -144,7 +167,20 @@ class SupabaseRepository:
         return rows[0] if rows else None
 
     def list_jobs(self, owner_id, limit):
-        return self.api.rows('jobs', {'select': '*', 'owner_id': f'eq.{owner_id}', 'deleted_at': 'eq.0', 'order': 'created_at.desc,job_id.desc', 'limit': str(limit)})
+        return self.list_jobs_page(owner_id, limit, None)
+
+    def list_jobs_page(self, owner_id, limit, before, view=None):
+        params = {'select': '*', 'owner_id': f'eq.{owner_id}', 'deleted_at': 'eq.0',
+                  'order': 'created_at.desc,job_id.desc', 'limit': str(limit)}
+        if view == 'failed':
+            params['status'] = 'eq.failed'
+        elif view == 'creations':
+            params['status'] = 'neq.failed'
+        if before is not None:
+            # Quoted values keep a pagination cursor inside the PostgREST comparison.
+            created_at, job_id = (json.dumps(value, ensure_ascii=False) for value in before)
+            params['or'] = f'(created_at.lt.{created_at},and(created_at.eq.{created_at},job_id.lt.{job_id}))'
+        return self.api.rows('jobs', params)
 
     def update_status(self, job_id, status):
         self.api.request('PATCH', '/rest/v1/jobs', params={'job_id': f'eq.{job_id}'}, json={'status': status})
@@ -178,8 +214,20 @@ class SupabaseRepository:
             raise DataStoreError('Your profile could not be loaded.')
         return rows[0]
 
-    def save_profile(self, uid, name, business):
-        self.api.insert('users', {'uid': uid, 'name': name, 'business': business}, conflict='uid')
+    def save_profile(self, uid, name, business, *, city=None, studio_role=None, age_range=None):
+        values = {'uid': uid, 'name': name, 'business': business, 'name_confirmed': True}
+        values.update({key: value for key, value in {'city': city, 'studio_role': studio_role, 'age_range': age_range}.items() if value is not None})
+        self.api.insert('users', values, conflict='uid')
+
+    def reconcile_onboarding(self, uid, email_key, phone_verified):
+        return self.api.request('POST', '/rest/v1/rpc/catalog_reconcile_profile_credits', json={
+            'p_owner': uid, 'p_email_key': email_key, 'p_phone_verified': phone_verified,
+        }).json()
+
+    def swap_profile_avatar(self, uid, version):
+        return self.api.request('POST', '/rest/v1/rpc/catalog_swap_profile_avatar', json={
+            'p_owner': uid, 'p_version': version,
+        }).json()
 
     def create_session(self, session):
         self.api.insert('mock_sessions', {**session, 'status': 'awaiting_photo', 'answers_json': '{}'})
@@ -255,6 +303,17 @@ class LocalFiles:
 
     def read(self, location):
         return Path(location).read_bytes()
+
+    def write(self, location, data, content_type='image/png'):
+        from uuid import uuid4
+        target = Path(location)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f'.{target.stem}-{uuid4().hex}.tmp')
+        try:
+            temporary.write_bytes(data)
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def save_output(self, owner_id, job_id, data, mock=False):
         self.generated.mkdir(parents=True, exist_ok=True)

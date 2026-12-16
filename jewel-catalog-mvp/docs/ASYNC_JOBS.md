@@ -1,17 +1,21 @@
 # Redis, Celery and job processing
 
-Image generation and hourly retention can run outside the API using Celery and
+Image generation and hourly private-file cleanup can run outside the API using Celery and
 Redis. The existing database remains the source of job status, ownership, credits,
 leases and pending work. Celery messages contain a job reference only. There is no
 Celery result backend and no image, token or preference payload in the broker.
 
 ## Modes
 
+Real image calls additionally use database-wide concurrency/pacing and bounded
+retries for explicit temporary 429 rejections. See [provider queue](PROVIDER_QUEUE.md)
+for migration 008, defaults and retry/credit behavior. Mock mode remains default.
+
 - `JOB_EXECUTOR=inline` (default): the existing in-process durable worker and
   cleanup loop. This keeps `npm run dev:free` independent of Redis/Docker.
 - `JOB_EXECUTOR=celery`: the API persists/activates the source, sends a notification,
   and returns 202. Separate Celery workers perform generation. Run exactly one
-  Beat scheduler for recovery and retention. The API starts neither worker loop.
+  Beat scheduler for recovery and private-file cleanup. The API starts neither worker loop.
 
 A broker outage after persistence does not reject an accepted request. Its row
 remains pending, with any real credit reservation intact. After broker recovery,
@@ -41,7 +45,7 @@ This starts:
 | --- | --- |
 | API | `http://127.0.0.1:8002`, health at `/health` |
 | Worker | Two Linux Celery worker processes |
-| Beat | One recovery/retention scheduler |
+| Beat | One recovery and private-file cleanup scheduler |
 | Broker Redis | AOF persistence, no eviction; no public port |
 | Cache Redis | Separate expendable 64 MB LRU cache; no public port |
 | Edge proxy | `http://127.0.0.1:8003`, allowlisted public HTTP cache |

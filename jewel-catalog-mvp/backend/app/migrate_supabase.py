@@ -1,5 +1,6 @@
 """Copy a stopped local catalog into Supabase. Default is a read-only dry run."""
 import argparse
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -23,7 +24,13 @@ def migrate(database, apply=False):
 
     rows = snapshot.get('jobs', [])
     sessions = snapshot.get('mock_sessions', [])
+    profiles = snapshot.get('users', [])
     # Fail before uploading anything when a record cannot be copied safely.
+    for profile in profiles:
+        version = profile.get('avatar_version')
+        if version and (not re.fullmatch(r'[0-9a-f]{32}', version)
+                        or not (path.parent / 'generated' / f'avatar-{version}.png').is_file()):
+            raise ValueError('A profile picture is missing or invalid. Local data was preserved.')
     for row in rows:
         if row.get('owner_id') and not source_path(row['image_path']).is_file():
             raise ValueError(f"Missing original for job {row['job_id']}. Local data was preserved.")
@@ -32,7 +39,7 @@ def migrate(database, apply=False):
     for session in sessions:
         if session.get('owner_id') and session.get('image_path') and not source_path(session['image_path']).is_file():
             raise ValueError(f"Missing photo for session {session['session_id']}.")
-    print(f"Found {len(snapshot.get('users', []))} profiles, {len(rows)} jobs, and {len(sessions)} mock sessions.")
+    print(f'Found {len(profiles)} profiles, {len(rows)} jobs, and {len(sessions)} mock sessions.')
     missing_anonymous = sum(not row.get('owner_id') and not source_path(row['image_path']).is_file() for row in rows)
     if missing_anonymous:
         print(f'{missing_anonymous} anonymous historical jobs have missing originals; only their records can be copied.')
@@ -43,8 +50,18 @@ def migrate(database, apply=False):
     repository.initialize()
     files = SupabaseFiles()
     api = repository.api
-    for row in snapshot.get('users', []):
-        api.insert('users', row, conflict='uid', ignore=True)
+    for row in profiles:
+        profile = dict(row)
+        if 'name_confirmed' in profile:
+            profile['name_confirmed'] = bool(profile['name_confirmed'])
+        version = profile.get('avatar_version')
+        if version:
+            if api.rows('users', {'select': 'uid', 'uid': f"eq.{profile['uid']}", 'limit': '1'}):
+                continue
+            picture = path.parent / 'generated' / f'avatar-{version}.png'
+            location = files.location(profile['uid'], f'avatar-{version}', 'avatar.png')
+            files.write(location, picture.read_bytes())
+        api.insert('users', profile, conflict='uid', ignore=True)
     for row in rows:
         if repository.get_job(row['job_id']) is not None:
             continue  # Preserve live cloud updates on reruns.

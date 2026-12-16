@@ -11,26 +11,30 @@ export function contentMetadata(path: string, configuredOrigin = '') {
   const origin = siteOrigin(configuredOrigin)
   const guide = guides.find(item => path === `/learn/${item.slug}/`)
   const video = productVideos.find(item => path === `/watch/${item.slug}/`)
-  const name = guide?.title || video?.title || (path === '/learn/' ? 'Jewellery photography & catalog guides' : 'About Jewel Studio')
-  const description = guide?.description || video?.description || (path === '/learn/'
-    ? 'Practical Jewel Studio guides for preparing jewellery photos, reviewing AI image accuracy and building a shop catalog customers can browse.'
-    : 'Meet Jewel Studio: a jewellery image and catalog tool helping sellers turn product photos into reviewed visuals and shop catalogs customers can browse by QR.')
+  const premium = path === '/premium/'
+  const explore = path === '/explore/'
+  const name = guide?.title || video?.title || (premium ? 'Premium' : explore ? 'Explore jewellery photography' : 'About Jewel Studio')
+  const description = guide?.description || video?.description || (explore
+    ? 'Explore practical Jewel Studio articles and walkthroughs on preparing jewellery photos, choosing shot styles and checking image accuracy.'
+    : premium
+      ? 'Early access to Jewel Studio Premium is coming soon.'
+      : 'Meet Jewel Studio and learn why we help jewellery sellers create studio-style photos that stay true to each piece.')
   const canonical = origin ? origin + path : ''
   const organization = { '@type': 'Organization', name: 'Jewel Studio', ...(origin ? { '@id': origin + '/#organization', url: origin + '/' } : {}) }
   const page = {
-    '@type': guide ? 'Article' : video ? 'WebPage' : path === '/about/' ? 'AboutPage' : 'CollectionPage',
+    '@type': guide ? 'Article' : video || premium ? 'WebPage' : path === '/about/' ? 'AboutPage' : 'CollectionPage',
     name, headline: name, description, inLanguage: 'en', ...(canonical ? { url: canonical, '@id': canonical + '#page' } : {}),
-    ...(guide ? { author: organization, publisher: organization, datePublished: guide.published, dateModified: guide.published,
+    ...(guide ? { author: organization, publisher: organization, datePublished: guide.published, dateModified: guide.updated ?? guide.published,
       ...(canonical ? { mainEntityOfPage: canonical, image: origin + '/images/studio-editorial.png' } : {}) } : { about: organization }),
   }
   const graph: object[] = [organization, page]
   if (canonical) {
-    const parent = guide ? { name: 'Guides', item: origin + '/learn/' } : video ? { name: 'About us', item: origin + '/about/' } : null
+    const parent = guide || video ? { name: 'Explore', item: origin + '/explore/' } : null
     graph.push({ '@type': 'BreadcrumbList', itemListElement: [{ name: 'Home', item: origin + '/' }, ...(parent ? [parent] : []), { name, item: canonical }].map((item, index) => ({ '@type': 'ListItem', position: index + 1, ...item })) })
   }
   if (video) graph.push({ '@type': 'VideoObject', name: video.title, description: video.description, thumbnailUrl: video.thumbnailUrl,
     uploadDate: video.uploadDate, embedUrl: 'https://www.youtube-nocookie.com/embed/' + video.youtubeId, transcript: video.transcript.join('\n'), ...(canonical ? { mainEntityOfPage: canonical } : {}) })
-  return { title: path === '/about/' ? 'About Jewel Studio | Jewellery Images & Shop Catalogs' : name + ' | Jewel Studio', description, canonical, image: origin ? origin + '/images/studio-editorial.png' : '', type: guide ? 'article' : video ? 'video.other' : 'website', graph: { '@context': 'https://schema.org', '@graph': graph } }
+  return { title: path === '/about/' ? 'About Jewel Studio | Our Studio Story' : name + ' | Jewel Studio', description, canonical, image: origin ? origin + '/images/studio-editorial.png' : '', type: guide ? 'article' : video ? 'video.other' : 'website', graph: { '@context': 'https://schema.org', '@graph': graph } }
 }
 
 export function applyContentMetadata(path: string) {

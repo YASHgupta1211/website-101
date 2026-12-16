@@ -8,11 +8,15 @@ import socket
 import subprocess
 import sys
 import time
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_ROOT = ROOT / 'backend' / 'backups' / 'free-test-runtime'
 PROJECT = 'demo-jewel-free-test'
+# Fixed fictional account the local website signs into automatically (emulator only).
+# Keep in step with signInLocalDevAccount in src/firebase.ts.
+DEV_UID, DEV_EMAIL, DEV_PHONE = 'local-dev-owner', 'dev-owner@example.invalid', '+16505550100'
 
 
 def available(port):
@@ -40,15 +44,41 @@ def ready(url, process):
     raise RuntimeError('Demo service did not start. Check backend/backups/free-test-runtime logs.')
 
 
+def seed_dev_account():
+    # 'Bearer owner' is the Auth emulator's own admin token; it never reaches a real Firebase project.
+    base = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/' + PROJECT
+
+    def call(path, body):
+        request = Request(base + path, data=json.dumps(body).encode(), method='POST',
+                          headers={'Content-Type': 'application/json', 'Authorization': 'Bearer owner'})
+        with urlopen(request, timeout=10) as response:
+            return json.load(response)
+    try:
+        call('/accounts', {'localId': DEV_UID, 'email': DEV_EMAIL, 'emailVerified': True, 'displayName': 'Local tester'})
+    except HTTPError as error:
+        if b'DUPLICATE_LOCAL_ID' not in error.read():
+            raise
+    try:
+        call('/accounts:update', {'localId': DEV_UID, 'emailVerified': True, 'phoneNumber': DEV_PHONE})
+    except HTTPError:
+        pass  # Another local account already uses the phone; email sign-in still works.
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--real-images', action='store_true', help='Use the existing backend image API key; calls are billed.')
     parser.add_argument('--resume', type=Path, help='Resume an existing demo runtime under backend/backups/free-test-runtime.')
+    parser.add_argument('--guest', action='store_true', help='Skip sign-in for isolated mock testing.')
+    parser.add_argument('--sign-in', action='store_true', help='Show the sign-in screen instead of signing in the local test account automatically.')
+    parser.add_argument('--web-port', type=int, default=5174, help='Port for the website (default 5174).')
     args = parser.parse_args()
+    web_port = args.web_port
+    if args.guest and args.real_images:
+        parser.error('--guest requires mock generation.')
     runtime = args.resume.resolve() if args.resume else RUNTIME_ROOT / ('run-' + str(time.time_ns()))
     if not runtime.resolve().is_relative_to(RUNTIME_ROOT.resolve()) or (args.resume and not runtime.is_dir()):
         raise RuntimeError('Resume must name an existing directory inside backend/backups/free-test-runtime.')
-    for port in (9099, 4400, 4500, 8001, 5174):
+    for port in (9099, 4400, 4500, 8001, web_port):
         if not available(port):
             raise RuntimeError(f'Port {port} is already in use. Stop that demo service before starting another; the real site has not been changed.')
     node = shutil.which('node')
@@ -58,9 +88,14 @@ def main():
     if not node or not python.exists() or not vite.exists():
         raise RuntimeError('Install frontend dependencies and run backend uv sync first.')
     if os.name == 'nt':
-        cli = Path(firebase).parent / 'node_modules/firebase-tools/lib/bin/firebase.js' if firebase else None
-        if not cli or not cli.exists():
-            raise RuntimeError('Install the official CLI with npm install -g firebase-tools, then retry.')
+        cli = None
+        if firebase:
+            bin_dir = Path(firebase).parent
+            candidates = (bin_dir / 'node_modules/firebase-tools/lib/bin/firebase.js',
+                          bin_dir.parent / 'firebase-tools/lib/bin/firebase.js')
+            cli = next((candidate for candidate in candidates if candidate.is_file()), None)
+        if cli is None:
+            raise RuntimeError('Install the official Firebase CLI and add its bin directory to PATH, then retry.')
         auth_command = [node, str(cli)]
     else:
         if not firebase:
@@ -70,17 +105,22 @@ def main():
     # Use demo-only config, not the repository's real-project Hosting settings.
     config = runtime / 'firebase-demo.json'
     config.write_text(json.dumps({'emulators': {'auth': {'host': '127.0.0.1', 'port': 9099}, 'ui': {'enabled': False}, 'singleProjectMode': True}}), encoding='utf-8')
-    common = {**os.environ, 'APP_ENV': 'development', 'FIREBASE_PROJECT_ID': PROJECT,
+    common = {**os.environ, 'APP_ENV': 'development', 'PUBLIC_DEMO_MODE': '0', 'FIREBASE_PROJECT_ID': PROJECT,
               'FIREBASE_AUTH_EMULATOR_HOST': '127.0.0.1:9099', 'DATA_BACKEND': 'sqlite',
-              'GENERATION_MODE': 'mock', 'JOB_EXECUTOR': 'inline',
+              'GENERATION_MODE': 'mock', 'PREMIUM_SUBSCRIPTION_MODE': 'mock', 'LOCAL_TEST_GUEST': '1' if args.guest else '0', 'LOCAL_TEST_SAMPLE': '0' if args.real_images else '1', 'JOB_EXECUTOR': 'inline',
               'CELERY_BROKER_URL': '', 'REDIS_CACHE_URL': '',
               'OPENAI_API_KEY': '', 'SUPABASE_URL': '',
               'SUPABASE_SECRET_KEY': '', 'GOOGLE_APPLICATION_CREDENTIALS': '',
               'WHATSAPP_APP_SECRET': '', 'WHATSAPP_VERIFY_TOKEN': '',
               'ADMIN_UIDS': '', 'PILOT_ALLOWED_UIDS': '', 'DAILY_USER_LIMIT': '0', 'DAILY_GLOBAL_LIMIT': '0',
-              'ALLOWED_ORIGINS': 'http://localhost:5174,http://127.0.0.1:5174',
-              'PUBLIC_WEB_ORIGIN': 'http://localhost:5174', 'PUBLIC_API_ORIGIN': 'http://127.0.0.1:8001'}
+              'ALLOWED_ORIGINS': f'http://localhost:{web_port},http://127.0.0.1:{web_port}',
+              'PUBLIC_WEB_ORIGIN': f'http://localhost:{web_port}', 'PUBLIC_API_ORIGIN': 'http://127.0.0.1:8001'}
     frontend = {**common, 'VITE_API_URL': 'http://127.0.0.1:8001',
+                'VITE_SHARED_DEMO': 'false',
+                'VITE_LOCAL_TEST_GUEST': 'true' if args.guest else 'false',
+                'VITE_LOCAL_AUTO_SIGNIN': 'false' if args.guest or args.sign_in else 'true',
+                'VITE_LOCAL_TEST_SAMPLE': 'false' if args.real_images else 'true',
+                'VITE_STUDIO_ONLY_PREVIEW': 'true' if args.guest else 'false',
                 'VITE_FIREBASE_API_KEY': 'demo-key', 'VITE_FIREBASE_PROJECT_ID': PROJECT,
                 'VITE_FIREBASE_AUTH_DOMAIN': PROJECT + '.firebaseapp.com', 'VITE_FIREBASE_APP_ID': 'demo-free-test',
                 'VITE_FIREBASE_AUTH_EMULATOR_URL': 'http://127.0.0.1:9099'}
@@ -112,13 +152,16 @@ def main():
             auth_args.extend(['--import', str(export)])
         emulator = start('auth', auth_command + auth_args, runtime, common)
         ready('http://127.0.0.1:9099/emulator/v1/projects/' + PROJECT + '/verificationCodes', emulator)
+        if not args.guest and not args.sign_in:
+            seed_dev_account()
         backend = start('backend', [str(python), '-m', 'uvicorn', 'app.main:app', '--app-dir', str(ROOT / 'backend'), '--host', '127.0.0.1', '--port', '8001'], runtime, backend_env)
         ready('http://127.0.0.1:8001/health', backend)
-        web = start('frontend', [node, str(vite), '--mode', 'free-test', '--host', 'localhost', '--port', '5174', '--strictPort'], ROOT, frontend)
-        ready('http://localhost:5174', web)
-        print('FREE TEST READY: http://localhost:5174/business', flush=True)
-        print('Use a demo Google account in the emulator popup, e.g. shop@example.invalid.', flush=True)
-        print('Use fictional phone +16505550123. Its code appears on the page; no SMS is sent.', flush=True)
+        web = start('frontend', [node, str(vite), '--mode', 'free-test', '--host', 'localhost', '--port', str(web_port), '--strictPort'], ROOT, frontend)
+        ready(f'http://localhost:{web_port}', web)
+        print(f'FREE TEST READY: http://localhost:{web_port}/', flush=True)
+        print('Open Generate image to start without signing in.' if args.guest
+              else 'Sign in using a fictional email or phone.' if args.sign_in
+              else f'Signed in automatically as {DEV_EMAIL} (local only). Use --sign-in to see the sign-in screen.', flush=True)
         print('LIVE IMAGE GENERATION: image API calls are billed.' if args.real_images else 'Generation is mock-only; no paid image calls.', flush=True)
         print('Demo data/logs: ' + str(runtime), flush=True)
         print('Keep this process running. Ctrl+C stops only these demo services.', flush=True)

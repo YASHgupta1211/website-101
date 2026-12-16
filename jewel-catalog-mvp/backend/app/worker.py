@@ -1,4 +1,4 @@
-"""Persistent job claims with expiring leases and bounded mock retries."""
+"""Persistent background jobs, shared provider admission and bounded safe retries."""
 import asyncio
 import json
 import logging
@@ -9,7 +9,10 @@ from tempfile import TemporaryDirectory
 from app.persistence import get_repository
 from app.supabase_backend import DataStoreError, get_files
 from app.services.image_generation import generate_catalog_image
+from app.services.preferences import SURPRISE_SHOT
 from app.services.prompt_builder import build_catalog_prompt
+from app.services.recognition import source_check
+from app.services.provider_limits import ProviderLimits, rate_limit_delay
 
 MOCK_GENERATION = os.getenv('GENERATION_MODE', 'mock') != 'real'
 DB_PATH = Path('jobs.db')
@@ -36,6 +39,9 @@ def process_saved_job(job):
     preferences = json.loads(job['preferences_json'])
     if not preferences:
         raise ValueError('Customer preferences are missing.')
+    # Server-side only (clients cannot send it): each job gets its own art direction,
+    # and a retried job rebuilds the same brief.
+    preferences['variation_seed'] = job_id
     files = get_files(generated=GENERATED_DIR)
     if job['generation_mode'] == 'mock':
         files.save_output(job['owner_id'], job_id, build_catalog_prompt(preferences).encode('utf-8'), mock=True)
@@ -47,6 +53,16 @@ def process_saved_job(job):
         input_path = Path(directory) / 'source.png'
         output_path = Path(directory) / 'result.png'
         input_path.write_bytes(files.read(job['image_path']))
+        if preferences.get('shot_style'):
+            surprise = preferences['shot_style'] == SURPRISE_SHOT
+            check = source_check(repository, job, input_path, preferences['jewellery_type'], surprise)
+            if check['decision'] != 'clear':
+                repository.finish_job(job_id, token, 'failed', 'PHOTO_' + check['decision'].upper())
+                return
+            preferences['visual_evidence'] = check['features']
+            if surprise and check.get('concept'):
+                # Server-side only, like variation_seed: clients can never send it.
+                preferences['surprise_concept'] = check['concept']
         generate_catalog_image(input_path, output_path, preferences)
         files.save_output(job['owner_id'], job_id, output_path.read_bytes())
     repository.finish_job(job_id, token, 'completed')
@@ -65,7 +81,10 @@ async def heartbeat(job):
 
 async def process_job(job_id=None):
     repository = get_repository(DB_PATH)
-    job = await asyncio.to_thread(repository.claim_job, job_id)
+    if MOCK_GENERATION:
+        job = await asyncio.to_thread(repository.claim_job, job_id)
+    else:
+        job = await asyncio.to_thread(repository.claim_generation_job, job_id, ProviderLimits.from_env())
     if job is None:
         return False
     lease_task = asyncio.create_task(heartbeat(job))
@@ -82,7 +101,10 @@ async def process_job(job_id=None):
     except Exception as exc:
         logger.error('Job %s failed (%s).', job['job_id'], type(exc).__name__)
         try:
-            if isinstance(exc, DataStoreError) and job['generation_mode'] == 'mock' and job['attempts'] < 3:
+            delay = rate_limit_delay(exc, job['attempts']) if job['generation_mode'] == 'real' else None
+            if delay is not None:
+                await asyncio.to_thread(repository.retry_rate_limited_job, job['job_id'], job['lease_token'], delay, job['attempts'] >= 3)
+            elif isinstance(exc, DataStoreError) and job['generation_mode'] == 'mock' and job['attempts'] < 3:
                 await asyncio.to_thread(repository.retry_job, job['job_id'], job['lease_token'], 10 * job['attempts'])
             else:
                 await asyncio.to_thread(repository.finish_job, job['job_id'], job['lease_token'], 'failed', 'GENERATION_FAILED')

@@ -1,0 +1,257 @@
+# Current Implementation Context
+
+Updated: 15 December 2026 (India time), on branch `launch-prep`. The latest
+session is summarised first. Older sections below are earlier history.
+
+Read [AGENTS.md](AGENTS.md) for development rules and
+[ARCHITECTURE.md](ARCHITECTURE.md) for system design. Paths below are relative to
+`jewel-catalog-mvp/` unless stated otherwise.
+
+## Handoff: latest work (15 December 2026)
+
+Committed as `e9bc004` on `launch-prep` and pushed to origin, together with `e3c7a30`. It is not merged to `main`.
+
+The work was verified locally only, with mock images, SQLite and the Auth emulator. Nothing has been deployed.
+- All 236 backend tests pass.
+- `npm run build` and `check:content` pass.
+- Headless Chrome checks passed at widths from 320 to 1280px.
+
+Studio (`src/ProductStudio.tsx`, `StudioTiles.tsx`, `GenerationQuestions.tsx`, `StudioPage.tsx`):
+- **Optional choices:** Background, Model age (20-30, 30-40, 40+) and Skin tone start empty, and a second click clears them. When they are empty, the prompt chooses them per image. Background sits above Photo size.
+- **Guided steps:** the studio never says "required". Review points the customer to the missing step: photo, then jewellery type, then shots. Once a shot is picked, at least one stays selected.
+- **Extra wishes:** regional outfit ideas (Kerala, Tamil, Marathi, Bengali, Gujarati, Punjabi) show when any picked shot has a model, and apply only to those shots. Free text is limited to 100 characters, also on the server. The dialog has no help text, and its placeholder is a faded "e.g." hint.
+- **Surprise me:** see Latest Session below.
+- **Header:** a compact row with an icon-only hamburger dropdown (Create image, Recent creations, Failed requests) and "Hi, {name}".
+
+Creation history (`src/HistoryList.tsx`, `StudioPage.tsx`; `GET /jobs/history?view=failed|creations` in `main.py`, `persistence.py` and `supabase_backend.py`):
+- Recent creations shows one card per uploaded photo: jewellery type, date and time, image count, and its shots inside.
+- Failed images moved to a new page, `/studio/failed`, which shows the reason for each. The server filters by view, and there is no schema change.
+- On mouse and trackpad devices, hovering over a shot (or keyboard focus) shows a small preview: the created image, or the original photo labelled as such. Touch devices get no preview.
+
+Uploads: WebP is accepted quietly for studio, profile and shop photos, and is converted to PNG like the others. Customer-facing text still says JPG or PNG.
+
+Local development:
+- **Automatic sign-in:** the dev site signs in automatically with a fixed emulator account (`local-dev-owner`). This is dev-only and stripped from production builds. `--sign-in` turns it off. See `docs/FREE_TESTING.md`.
+- **Resuming:** run `backend/.venv/Scripts/python.exe scripts/free_test.py --resume backend/backups/free-test-runtime/run-1797305983982936000` (web http://localhost:5174, API 8001).
+  - Restart it after backend changes.
+  - The server allows one request per account every 15 seconds.
+- **Test data:** that runtime holds many test "Bangles" creations from checks. Some were marked failed, or Ready with a placeholder image, by local fixtures.
+
+Next steps:
+1. Merge `launch-prep` into `main` when the owner approves.
+2. The owner runs real images, including Surprise me concepts, and gives feedback.
+3. Work through the Pending list below.
+
+## Latest Session (12-15 December 2026)
+
+Done and committed on `launch-prep`, after `0a6c9c6`:
+
+- **Image prompt rework:**
+  - `backend/app/services/prompt_builder.py` now builds one compact brief in priority order: exact product, then customer choices, then varied art direction, then model rules, then finish.
+  - The worker seeds the variation with the job ID, so every image gets its own light, pose, gaze, look and composition. Clients cannot set the seed.
+  - Backgrounds and outfits map to concrete scenes and garments. Rings go on the ring finger.
+  - Surprise me (committed in `e9bc004`) is now its own mode: the seller gives only the jewellery type and photo size, and gets one image. The existing photo check also writes a concept for the piece; mock runs fall back to letting the image model decide. Extra wishes now offer only regional outfit ideas (Kerala, Tamil, Marathi, Bengali, Gujarati, Punjabi) plus free text.
+  - Wish texts are in `services/preferences.py`. See `docs/IMAGE_PROMPT.md`.
+- **Upload orientation:** `services/uploads.py` applies the EXIF orientation flag, because WhatsApp photos arrive sideways. Tested in `tests/test_upload_orientation.py`.
+- **Home page** (`src/App.tsx`, `homeShowcase.ts`, `SiteChrome.tsx`, `styles.css`):
+  - hero "Your jewellery. Studio look." with 8 slides, one per jewellery type;
+  - new How it works copy;
+  - the nav underline follows the scrolled section;
+  - a "Sample creations by our customers" gallery with one merged ring card;
+  - a "One photo. Many looks." payal section: a raw upload, three AI looks and an extra-wishes callout.
+  - Image provenance is in `public/images/README.md`.
+- **Build fix:** prerendering loads React through Vite (`scripts/prerender-react.ts`). This fixed intermittent `useEffect` null errors.
+- **Local launcher:** `scripts/free_test.py` gained a `--web-port` option.
+
+Verification:
+
+- 223 backend tests pass, including the new `tests/test_prompt_variety.py`.
+- `npm run build` and `check:content` passed after the home-page work.
+- Headless browser checks covered widths from 320 to 1280px.
+- Real image quality with the new prompt has not been judged yet. The owner tests it.
+
+Working rules agreed:
+
+- Claude never makes billed image calls. The owner alone creates real images.
+- Local checks use `backend/.venv/Scripts/python.exe scripts/free_test.py --web-port 5173`, which runs mock generation with SQLite and the Auth emulator.
+- A public test link uses `scripts/temporary_share.py --real-images --premium-test`. It runs with live Supabase and real Firebase sign-in. Images are billed only when the owner generates them, and Premium test subscriptions are free. Nothing is running now; start it again when needed.
+
+Pending:
+
+1. **Live Supabase:** the 14 December real-image share start passed the launcher's table checks for 008-011 and 018. Still to do: apply 013 and confirm 012-017.
+2. Remove the live `local-test-owner` test rows.
+3. Optional: set up Firebase test phone numbers or the Blaze plan for phone sign-in.
+4. The Examples gallery's bridal-ring "after" image, from Gemini, carries a JEWEL STUDIO badge. Replace it or confirm it is acceptable.
+5. The owner evaluates real images made with the new prompt. Tune the lists in `prompt_builder.py` from that feedback.
+6. Done 15 December 2026: removed the unused `silver-payal*` and `showcase-2*` home-showcase assets.
+7. `.agents/` (local agent skills) is intentionally left uncommitted.
+
+## Current Implementation Status
+
+- Firebase Google, email-link and phone flows, owner-scoped profiles/history,
+  private images and account recovery are implemented. Production provider
+  delivery remains a separate verification step.
+- `/studio` defaults to bulk generation and retains Single image. Bulk supports
+  10 photos and four output types per photo: product, close-up, female model and
+  male model. Per-output choices, review, atomic credit reservations, durable
+  source activation, tracking and incomplete-upload cancellation are implemented.
+- Completed images can be downloaded or added to a shop with a category and
+  optional price. Owner preview supports drafts; catalog editing supports drag
+  picks, accessible reordering and confirmed removal without deleting generations.
+- Shop onboarding, private customer leads, favourites/callbacks, admin access,
+  categorized public storefronts and shop-specific PWA manifests are implemented.
+  Shop details and dated gold rates are entered by the owner, not fetched live.
+- Public navigation, prerendered About/Learn content, global error recovery,
+  bounded public caching, database indexes and optional Celery execution are
+  implemented. The video section has no published videos.
+- The signed-in profile dialog is positioned beneath the profile icon and aligned
+  to its right edge. Its panel stays within desktop and mobile viewports, scrolls
+  internally on short screens, and retains outside-click, Escape and focus-return
+  behavior.
+- Wallets charge one credit per real output and refund failed reservations once.
+  New welcome credits require Google plus linked verified phone and consent.
+  Plans are prepared; checkout is disabled.
+- WhatsApp webhook verification/signatures exist. Live conversation handling,
+  media retrieval and result delivery are not implemented.
+- No permanent public deployment is confirmed. A temporary Cloudflare HTTPS
+  tunnel now serves the built website and API from this computer with isolated
+  signed demo sessions and mock generation. See Temporary Public Demo below.
+
+## Important Technical Decisions
+
+- Firebase remains the identity provider; application data uses SQLite or private
+  Supabase. Cloud failures never silently switch to local storage.
+- Mock generation is the default. The isolated local launcher was deliberately
+  run with live images; real calls are billed while emulator phone codes are free.
+  Never expose emulator authentication publicly or copy its identities into production.
+- Job state, ownership, credits and recovery live in the database. Inline execution
+  remains the default. Celery is optional; interrupted real attempts are never
+  automatically replayed. Bulk confirmation includes the expected generation mode
+  to prevent an outdated free quote becoming a paid request.
+- Daily quotas are disabled (`0`); cooldown, grouped active-request limits,
+  idempotency and credit accounting remain enabled. Bulk limits count outputs for
+  quotas and batches for active-request checks.
+- Public catalog caching permits at most 30 seconds of stale content, including
+  after unpublishing. Private data stays no-store; the PWA worker is shell-only.
+- Copy-link and QR actions share a canonical backend URL and require public HTTPS
+  web/API origins, non-emulator authentication and published shop/collection state.
+
+## Recent Changes and Relevant Files
+
+| Files or groups | Purpose |
+| --- | --- |
+| `src/BulkGenerationForm.tsx`, `GenerationQuestions.tsx`, `generationTypes.ts`, `App.tsx` | Per-photo/output briefs, confirmation, group tracking and retained single flow |
+| `backend/app/routers/batches.py`, `services/uploads.py`, `services/preferences.py` | Batch APIs, shared normalization and output validation |
+| `backend/app/persistence.py`, `supabase_backend.py`, `database_indexes.py`; SQL `006`/`007` | Indexed queries, grouped limits and atomic batch reservation/activation/cancellation |
+| `backend/app/job_dispatch.py`, `celery_app.py`; root `compose.yaml` | Optional broker notifications, worker/Beat execution and isolated Linux stack |
+| `backend/app/public_cache.py`, `routers/suite.py`; root `deploy/nginx.conf` | Public caching, invalidation and allowlisted edge paths |
+| `src/BusinessPage.tsx`, `CatalogBoard.tsx`, `AddToShop.tsx`, `Storefront.tsx` | Catalog editing, generation-to-shop publication and private/customer previews |
+| `src/AccountAccessNotice.tsx`, `errorRecovery.ts`, `RecoveryPage.tsx`, `GlobalErrorBoundary.tsx`, `main.tsx` | Session-preserving retries and independent exception recovery |
+| `src/MarketingPages.tsx`, `src/content/`, `scripts/build-content.mjs`, `check-content.mjs`, `firebase.json` | Prerendered content, hydration and metadata checks |
+| `backend/tests/` and feature documents in `docs/` | Regression coverage, local PostgreSQL checkers and deployment/verification records |
+
+These are committed implementation changes in the reviewed baseline, not a list
+of currently uncommitted application edits. This handoff adds the two root documents.
+
+## Pending Tasks and Unresolved Issues
+
+Update on 1 December 2026: the user confirmed migrations 006 and 007 are applied
+to live Supabase. The provider queue implementation adds migration 008, locally
+verified only; see `jewel-catalog-mvp/docs/PROVIDER_QUEUE.md`. Earlier pending
+006/007 entries below are historical. No live schema was changed by this update.
+
+1. **Cloud schema:** migrations 001–005 were previously reported applied and
+   verified. SQL `006_query_indexes.sql` and `007_bulk_generation.sql` are locally
+   verified only; live application is not confirmed. Supabase bulk operations need
+   007. Confirm cloud state before enabling the updated API/workers there.
+2. **Permanent public access:** deploy both HTTPS services, configure real origins/CORS,
+   Firebase authorized domains and `VITE_SITE_URL`. Firebase CLI previously required
+   reauthentication. Replace old localhost QR images after deployment.
+3. **External verification:** real Google/email/SMS delivery, Android/iPhone
+   installation, hosted upload limits and end-to-end catalog publication need checks.
+   Paid image quality/fidelity and billing need deliberate evaluation.
+4. **Optional infrastructure:** actual Redis transport, Docker/worker/Beat recovery,
+   Nginx cache behavior and hosted CDN operation remain unverified. Do not infer
+   worker health from `/health` alone.
+5. **Deferred product work:** payment integration, actual product videos and live
+   WhatsApp delivery. Public indexing/Search Console verification is also pending.
+
+No newly reproduced application defect was established during this documentation
+review. The known cross-device sharing problem is an undeployed local setup;
+the UI now explains it and blocks unusable customer QR downloads. Older dialog,
+preview and drag/drop fixes are implemented, not current open bugs.
+
+## Verification and Local Resume
+
+`docs/BULK_GENERATION.md` records 151 passing backend tests, the production build,
+isolated PostgreSQL checks through SQL 007 and emulator browser checks on
+25 November. These are recorded results, not tests rerun for this documentation
+update. No paid API call or cloud migration was made during this review.
+
+The most recent local launch used website `http://localhost:5174/`, API port 8001,
+Auth emulator 9099 and inline execution with Redis disabled. Saved demo data is
+under `backend/backups/free-test-runtime/run-1795457207803505000/` and is ignored
+by Git. Resume that directory with `scripts/free_test.py --resume`; add
+`--real-images` only when billed image generation is intended. Check service
+availability before using the links; processes do not survive every shutdown.
+
+## Next Implementation Steps
+
+1. Prioritize public beta readiness; confirm cloud migration status and account
+   access before making deployment changes.
+2. Back up cloud data, apply pending 006 then 007 during a suitable maintenance
+   window, and deploy compatible API/workers together. Index builds can block writes.
+3. Follow `docs/PUBLIC_SHOP_SETUP.md`, including current bulk migration requirements,
+   publish a test shop and verify a newly generated QR over mobile data.
+4. Exercise the complete signed-in bulk-to-catalog flow and two-account isolation;
+   run the backend suite, `npm.cmd run build` and `npm.cmd run check:content` after
+   implementation changes. Use fake provider output for routine checks.
+5. Record observed results here, separating implemented behavior, local verification
+   and externally deployed services. Inspect only files relevant to the selected task.
+
+## Temporary Public Demo ? 26 November
+
+- Active at verification: `https://fireplace-voluntary-delaware-snowboard.trycloudflare.com`.
+  This temporary address expires when the tunnel stops. Replace older links.
+- Start from the app directory with
+  `backend/.venv/Scripts/python.exe scripts/temporary_share.py --demo`.
+  The built website runs on loopback 8787, API on 8002, with one HTTPS tunnel.
+  Firebase authorized-domain setup and public health checks are automatic.
+- **Try demo** signs visitors in using real Firebase custom tokens, without
+  Google, email or phone input. Signed claims require a per-run scope, two-hour
+  expiry and a synthetic UID. Normal APIs reject demo tokens; demo APIs reject
+  regular accounts. Issuance is capped at 30 sessions per API process.
+- Demo application data/files are isolated in ignored
+  `backend/backups/temporary-share/demo-data/`, never the configured Supabase.
+  Each visitor gets a separate draft shop, 10 noncash demo credits and a labelled
+  imported website sample. No admin access, SMS, provider key or payments.
+  Existing real account/data and saved `.env` settings are unchanged.
+- New uploads remain mock jobs and finish `mock_completed` without a generated
+  image. The imported completed sample supports preview, download, Add to my
+  shop app, categories, publication and sharing. Demo customer favourites and
+  callback actions create only local test records, without phone or outbound calls.
+- Mobile changes: expandable navigation, stacked studio/auth/catalog forms,
+  readable inputs, wrapping actions, bounded dialogs and full-width image views.
+  The separately prerendered marketing navigation remains visible on phones.
+- Relevant new/changed files: `scripts/temporary_share.py` (launch/routing),
+  `backend/app/shared_demo.py` (bounded sessions/sample workspaces), `auth.py`,
+  `job_policy.py`, `main.py`, `routers/suite.py` (demo validation and scoped gates),
+  `AuthPage.tsx`, `AuthContext.tsx`, `firebase.ts` (demo sign-in), `SiteChrome.tsx`,
+  `styles.css` (phone UI), `BusinessPage.tsx`, `PhoneVerification.tsx`,
+  `Storefront.tsx`, `WalletPage.tsx` (explicit demo controls and labels),
+  `backend/tests/test_shared_demo.py` (9 security/isolation tests).
+- Verification: all 160 backend tests passed after `uv sync --frozen` installed
+  previously missing locked Celery/Redis dependencies. Build and content checks
+  passed. Headless browser checks at 320/390/768/1280px found no document overflow;
+  390px public demo sign-in opened the studio with sample history and no alerts.
+  API checks confirmed signed demo login, wallet/profile/history, sample PNG,
+  catalog/category publication, share link, favourites and callback records.
+  Final public upload returned 202 and finished `mock_completed`; unsigned jobs
+  returned 401. No paid image calls, SMS or cloud schema migrations were made.
+- Test logs/screenshots and connector are ignored under
+  `backend/backups/temporary-share/`. See `docs/TEMPORARY_SHARING.md`.
+- Remaining: physical-device checks, real image quality evaluation and permanent
+  hosting. Temporary Cloudflare tunnels can disconnect; keep the computer awake
+  and online. Normal API shutdown attempts synthetic Firebase identity cleanup;
+  forced process termination may require manual removal of synthetic demo users
+  and expired authorized domains. Demo data is retained locally until removed.

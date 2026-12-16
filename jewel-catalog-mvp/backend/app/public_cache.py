@@ -162,12 +162,18 @@ def invalidate_catalog_cache():
             logging.getLogger(__name__).warning('Cache invalidation deferred to expiry (%s).', type(error).__name__)
 
 
-def public_catalog_response(request, key, factory, media_type):
+def public_catalog_response(request, key, factory, media_type, *, valid_until=None):
     from fastapi.responses import Response
     cached = public_cached_bytes(key, factory, catalog_cache, origin=True)
     # Reduce freshness to the source entry's remaining lifetime. An origin cache
     # hit must never restart the 30-second browser/CDN freshness window.
     remaining = max(0, min(30, math.floor(cached.expires_at - monotonic())))
+    if valid_until is not None:
+        left = valid_until - time.time()
+        if left <= 0:
+            from fastapi import HTTPException
+            raise HTTPException(404, 'This shop is not published.')
+        remaining = min(remaining, math.floor(left))
     headers = {'Cache-Control': f'public, max-age={remaining}, s-maxage={remaining}, must-revalidate',
                'ETag': cached.etag}
     if etag_matches(request.headers.get('if-none-match'), cached.etag):

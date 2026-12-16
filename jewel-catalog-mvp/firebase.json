@@ -6,6 +6,10 @@
       "**/.*",
       "**/node_modules/**"
     ],
+    "redirects": [
+      { "source": "/learn", "destination": "/explore/", "type": 301 },
+      { "source": "/learn/", "destination": "/explore/", "type": 301 }
+    ],
     "rewrites": [
       {
         "source": "**",
@@ -45,6 +49,10 @@
           {
             "key": "Referrer-Policy",
             "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Content-Security-Policy-Report-Only",
+          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' https://checkout.razorpay.com https://apis.google.com https://www.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-src 'self' https:; worker-src 'self' blob:; form-action 'self'"
           }
         ]
       },
@@ -59,6 +67,14 @@
       },
       {
         "source": "/about{,/**}",
+        "headers": [{ "key": "Cache-Control", "value": "public,max-age=0,s-maxage=300,must-revalidate" }]
+      },
+      {
+        "source": "/premium{,/**}",
+        "headers": [{ "key": "Cache-Control", "value": "public,max-age=0,s-maxage=300,must-revalidate" }]
+      },
+      {
+        "source": "/explore{,/**}",
         "headers": [{ "key": "Cache-Control", "value": "public,max-age=0,s-maxage=300,must-revalidate" }]
       },
       {

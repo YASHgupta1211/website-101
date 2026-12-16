@@ -5,10 +5,30 @@ import sqlite3
 import time
 from contextlib import closing
 
+from fastapi import HTTPException
+
 from app.supabase_backend import SupabaseAPI
 from app.database_indexes import initialize_suite_indexes
 
 TABLES = ('shops', 'products', 'collections', 'shop_customers', 'favourites', 'callbacks', 'owner_leads', 'legacy_owners')
+
+
+def temporary_share_test_premium():
+    """True only on the temporary tunnel launched with --premium-test; never on Render."""
+    return os.getenv('PREMIUM_TEST_ON_TEMPORARY_SHARE') == '1' and not os.getenv('RENDER')
+
+
+def premium_subscription_mode():
+    """'off' keeps manual shop entitlements only; 'mock' grants free 30-day test subscriptions.
+
+    Mock is for the local SQLite stack. With production settings or cloud storage it applies
+    only on the temporary share link that sets PREMIUM_TEST_ON_TEMPORARY_SHARE=1.
+    """
+    mode = os.getenv('PREMIUM_SUBSCRIPTION_MODE', 'off').strip().lower()
+    if mode == 'mock' and (os.getenv('APP_ENV') == 'production' or os.getenv('DATA_BACKEND', 'sqlite') != 'sqlite') \
+            and not temporary_share_test_premium():
+        return 'off'
+    return mode if mode in ('off', 'mock') else 'off'
 
 
 def initialize_suite(path):
@@ -23,6 +43,11 @@ def initialize_suite(path):
         conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS shops_owner ON shops(owner_id)')
         initialize_suite_indexes(conn)
         conn.execute('CREATE TABLE IF NOT EXISTS welcome_claims(phone TEXT PRIMARY KEY, owner_id TEXT NOT NULL)')
+        conn.execute('''CREATE TABLE IF NOT EXISTS shop_entitlements (
+            shop_id TEXT PRIMARY KEY REFERENCES shops(id), expires_at INTEGER NOT NULL)''')
+        # Account-level Premium: an owner can subscribe before creating a shop.
+        conn.execute('''CREATE TABLE IF NOT EXISTS owner_subscriptions (
+            owner_id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, source TEXT NOT NULL)''')
         if first:
             conn.execute("INSERT OR IGNORE INTO legacy_owners SELECT owner_id, '', owner_id, '{}', ? FROM wallets WHERE owner_id IN (SELECT owner_id FROM wallet_entries WHERE kind='welcome')", (int(time.time()),))
 
@@ -72,23 +97,89 @@ class SuiteStore:
             with closing(sqlite3.connect(self.path)) as conn, conn:
                 conn.execute(f'DELETE FROM {table} WHERE ' + ' AND '.join(key+'=?' for key in filters), tuple(filters.values()))
 
-    def onboard(self, shop, lead, phone):
+    def premium_expiry(self, shop_id, owner_id=None):
         if self.cloud:
-            return self.api.request('POST', '/rest/v1/rpc/suite_onboard', json={'p_shop':{**shop,'data':json.dumps(shop['data'])},'p_lead':{**lead,'data':json.dumps(lead['data'])},'p_phone':phone}).json()
+            rows = self.api.rows('shop_entitlements', {'shop_id': 'eq.' + shop_id, 'select': 'expires_at'})
+            shop_expiry = rows[0]['expires_at'] if rows else None
+        else:
+            with closing(sqlite3.connect(self.path)) as conn:
+                row = conn.execute('SELECT expires_at FROM shop_entitlements WHERE shop_id=?', (shop_id,)).fetchone()
+                shop_expiry = row[0] if row else None
+        expiries = [value for value in (shop_expiry, self.subscription_expiry(owner_id) if owner_id else None) if value]
+        return max(expiries) if expiries else None
+
+    def subscription_expiry(self, owner_id):
+        # Off mode reads nothing, so deployments without SQL 018 are unaffected.
+        if premium_subscription_mode() == 'off':
+            return None
+        if self.cloud:
+            rows = self.api.rows('owner_subscriptions', {'owner_id': 'eq.' + owner_id, 'select': 'expires_at'})
+            return rows[0]['expires_at'] if rows else None
+        with closing(sqlite3.connect(self.path)) as conn:
+            row = conn.execute('SELECT expires_at FROM owner_subscriptions WHERE owner_id=?', (owner_id,)).fetchone()
+            return row[0] if row else None
+
+    def start_test_subscription(self, owner_id, days=30):
+        """Free test subscription for the signed-in owner; idempotent while active. Grants no credits."""
+        if premium_subscription_mode() != 'mock':
+            raise HTTPException(404, 'Premium subscriptions are not available yet.')
+        now = int(time.time())
+        if self.cloud:
+            current = self.subscription_expiry(owner_id)
+            if current and current > now:
+                return current
+            expires = now + days * 86400
+            self.api.insert('owner_subscriptions', {'owner_id': owner_id, 'expires_at': expires, 'source': 'test'}, conflict='owner_id')
+            return expires
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
-            claim = conn.execute('SELECT owner_id FROM welcome_claims WHERE phone=?', (phone,)).fetchone()
-            if claim and claim[0] != shop['owner_id']:
-                return {'conflict': True}
-            conn.execute('INSERT OR IGNORE INTO welcome_claims VALUES (?,?)', (phone,shop['owner_id']))
-            conn.execute('INSERT OR IGNORE INTO wallets(owner_id,balance) VALUES (?,0)', (shop['owner_id'],))
-            exists = conn.execute("SELECT 1 FROM wallet_entries WHERE owner_id=? AND kind='welcome'", (shop['owner_id'],)).fetchone()
-            if not exists:
-                conn.execute('UPDATE wallets SET balance=balance+10 WHERE owner_id=?', (shop['owner_id'],))
-                conn.execute("INSERT INTO wallet_entries(entry_id,owner_id,amount,kind) VALUES (?, ?,10,'welcome')", ('welcome:'+shop['owner_id'],shop['owner_id']))
+            row = conn.execute('SELECT expires_at FROM owner_subscriptions WHERE owner_id=?', (owner_id,)).fetchone()
+            if row and row[0] > now:
+                return row[0]
+            expires = now + days * 86400
+            conn.execute('''INSERT INTO owner_subscriptions(owner_id, expires_at, source) VALUES (?,?,'test')
+                ON CONFLICT(owner_id) DO UPDATE SET expires_at=excluded.expires_at, source=excluded.source''', (owner_id, expires))
+            return expires
+
+    def save_shop(self, shop, lead):
+        if self.cloud:
+            self.api.request('POST', '/rest/v1/rpc/suite_save_shop', json={
+                'p_shop': {**shop, 'data': json.dumps(shop['data'])},
+                'p_lead': {**lead, 'data': json.dumps(lead['data'])}})
+            return
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
             for table, record in (('shops',shop),('owner_leads',lead)):
                 self._put(conn,table,{**record,'data':json.dumps(record['data'])})
-        return {'conflict': False}
+
+    def update_shop(self, shop_id, owner_id, changes):
+        """Apply changes to the latest shop data, including concurrent independent edits."""
+        if self.cloud:
+            filters = {'id': 'eq.' + shop_id, 'owner_id': 'eq.' + owner_id}
+            for _ in range(3):
+                rows = self.api.rows('shops', {**filters, 'select': 'data'})
+                if not rows:
+                    break
+                original = rows[0]['data']
+                data = json.loads(original)
+                data.update(changes(data))
+                updated = self.api.request(
+                    'PATCH', '/rest/v1/shops', params={**filters, 'data': 'eq.' + original, 'select': 'id'},
+                    headers={'Prefer': 'return=representation'}, json={'data': json.dumps(data)},
+                ).json()
+                if updated:
+                    return {'id': shop_id, **data}
+        else:
+            with closing(sqlite3.connect(self.path)) as conn, conn:
+                conn.execute('BEGIN IMMEDIATE')
+                row = conn.execute('SELECT data FROM shops WHERE id=? AND owner_id=?', (shop_id, owner_id)).fetchone()
+                if row:
+                    data = json.loads(row[0])
+                    data.update(changes(data))
+                    conn.execute('UPDATE shops SET data=? WHERE id=? AND owner_id=?',
+                                 (json.dumps(data), shop_id, owner_id))
+                    return {'id': shop_id, **data}
+        raise HTTPException(409, 'The shop changed while you were saving. Please try again.')
 
     def callback(self, record):
         if self.cloud:

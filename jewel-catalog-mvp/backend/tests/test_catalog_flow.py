@@ -4,6 +4,7 @@ import gc
 import json
 import os
 import tempfile
+import time
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -41,7 +42,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         self.directory = tempfile.TemporaryDirectory()
         root = Path(self.directory.name)
         self.patches = [
-            patch.dict(os.environ, {"DATA_BACKEND": "sqlite", "DAILY_USER_LIMIT": "1000", "DAILY_GLOBAL_LIMIT": "10000", "SUBMISSION_INTERVAL_SECONDS": "0", "ACTIVE_USER_LIMIT": "100", "PILOT_ALLOWED_UIDS": ""}),
+            patch.dict(os.environ, {"DATA_BACKEND": "sqlite", "GENERATION_MODE": "mock", "DAILY_USER_LIMIT": "1000", "DAILY_GLOBAL_LIMIT": "10000", "SUBMISSION_INTERVAL_SECONDS": "0", "ACTIVE_USER_LIMIT": "100", "PILOT_ALLOWED_UIDS": ""}),
             patch.object(self.main, 'DB_PATH', root / 'jobs.db'),
             patch.object(self.worker, 'DB_PATH', root / 'jobs.db'),
             patch.object(self.whatsapp, 'DB_PATH', root / 'jobs.db'),
@@ -113,8 +114,8 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             _, preferences = self.worker.get_job_data(job_id)
             self.assertEqual(preferences, {'model_type': 'Product only', 'background': background})
             prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text()
-            self.assertIn(f'- Background: {background}', prompt)
-            self.assertNotIn('MODEL AND STYLING:', prompt)
+            self.assertIn(f'- Setting: {background}: ', prompt)
+            self.assertNotIn('\nMODEL:\n', prompt)
             self.assertEqual((await self.client.get(f'/jobs/{job_id}')).json()['status'], 'mock_completed')
             self.assertEqual((await self.client.get(f'/jobs/{job_id}/result')).status_code, 409)
 
@@ -129,7 +130,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8')
             for value in preferences.values():
                 self.assertIn(value, prompt)
-            self.assertIn('MODEL AND STYLING:', prompt)
+            self.assertIn('\nMODEL:\n', prompt)
 
     async def test_age_bands_and_modern_outfit_reach_saved_prompt(self):
         for age in ('20-25', '25-30', '30-35', '35-40', '40-45', '45-50', '50-55', '55-60', '60+'):
@@ -145,47 +146,71 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             else:
                 prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8')
             self.assertIn('apparent age ' + age, prompt)
-            self.assertIn('Modern outfit', prompt)
+            self.assertIn('- Outfit: Modern: ', prompt)
         response = await self.submit({'preferences': json.dumps({'model_type': 'Female', 'age_range': '15-20'})})
         self.assertEqual(response.status_code, 422)
+
+    async def test_each_job_gets_its_own_art_direction(self):
+        from app.supabase_backend import get_files
+        preferences = {'model_type': 'Female', 'skin_tone': 'Deep', 'outfit': 'Traditional', 'background': 'Wedding'}
+        prompts = []
+        for _ in range(2):
+            response = await self.submit({'preferences': json.dumps(preferences)})
+            self.assertEqual(response.status_code, 202, response.text)
+            job_id = response.json()['job_id']
+            await self.run_job(job_id)
+            # The seed is added in the worker only; saved choices stay unchanged.
+            self.assertNotIn('variation_seed', self.worker.get_job_data(job_id)[1])
+            if hasattr(self, 'objects'):
+                files = get_files()
+                prompts.append(files.read(files.location(self.user.uid, job_id, 'prompt.txt')).decode())
+            else:
+                prompts.append((self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8'))
+        self.assertNotEqual(prompts[0], prompts[1])
+        for prompt in prompts:
+            self.assertIn('skin tone Deep', prompt)
+            self.assertIn('- Setting: Wedding: ', prompt)
+        forged = await self.submit({'preferences': json.dumps({**preferences, 'variation_seed': 'fixed'})})
+        self.assertEqual(forged.status_code, 422)
 
     async def test_presentation_briefs_are_distinct_and_compact(self):
         from app.services.prompt_builder import build_catalog_prompt
         briefs = {use: build_catalog_prompt({'model_type': 'Product only', 'use_case': use}) for use in ('Product catalog', 'Instagram post', 'WhatsApp sharing')}
-        self.assertIn('Neutral ivory seamless', briefs['Product catalog'])
-        self.assertIn('asymmetrical placement', briefs['Instagram post'])
+        self.assertIn('generous edge clearance', briefs['Product catalog'])
+        self.assertIn('asymmetric placement', briefs['Instagram post'])
         self.assertIn('thumbnail size', briefs['WhatsApp sharing'])
         for prompt in briefs.values():
-            self.assertIn('100mm macro', prompt)
-            self.assertIn('diffused key softbox', prompt)
-            self.assertIn('gemstone count/placement', prompt)
-            self.assertNotIn('MODEL AND STYLING:', prompt)
-            self.assertLess(len(prompt.split()), 300)
+            self.assertIn('PRODUCT (never change):', prompt)
+            self.assertIn('same counts, order, spacing', prompt)
+            self.assertIn('- Light and mood: ', prompt)
+            self.assertNotIn('\nMODEL:\n', prompt)
+            self.assertLess(len(prompt.split()), 260)
 
     async def test_model_framing_and_skin_override_every_destination(self):
         from app.services.prompt_builder import build_catalog_prompt
         for model in ('Female', 'Male'):
             for destination in ('Product catalog', 'Instagram post', 'WhatsApp sharing'):
                 prompt = build_catalog_prompt({'model_type': model, 'use_case': destination, 'skin_tone': 'Deep'})
-                self.assertIn('show the entire head and hair', prompt)
-                self.assertIn('WEARING REQUIRED:', prompt)
-                self.assertIn('Never hold, pinch, lift or present', prompt)
+                self.assertIn('\nMODEL:\n', prompt)
+                self.assertIn('never held, lifted or presented', prompt)
                 self.assertIn('through its existing bail', prompt)
-                self.assertIn('overrides tight framing', prompt)
+                self.assertIn('No other jewellery', prompt)
                 self.assertIn('skin tone Deep', prompt)
                 self.assertIn('no whitening', prompt)
-                self.assertIn('visible fine pores', prompt)
-                self.assertIn('45 degrees', prompt)
-                self.assertIn('relaxed shoulders', prompt)
-                self.assertIn('fine facial hair', prompt)
+                self.assertIn('visible pores', prompt)
+                self.assertIn('never through the face, hands or the piece', prompt)
                 self.assertIn('soft highlight roll-off', prompt)
-                self.assertIn('Do not invent a bridal jewellery set', prompt)
+                self.assertIn('- Pose: ', prompt)
+                # The old fixed full-head framing and sideways gaze are gone.
+                self.assertNotIn('entire head', prompt)
+                self.assertNotIn('off-camera gaze', prompt)
         modern = build_catalog_prompt({'model_type': 'Female', 'outfit': 'Modern'})
-        self.assertNotIn('Wardrobe: refined Indian festive textiles', modern)
+        self.assertIn('- Outfit: Modern: ', modern)
+        self.assertNotIn('- Outfit: Traditional', modern)
         product = build_catalog_prompt({'model_type': 'Product only'})
-        self.assertNotIn('FRAMING OVERRIDE:', product)
-        self.assertNotIn('WEARING REQUIRED:', product)
-        self.assertNotIn('Skin: lifelike', product)
+        self.assertNotIn('\nMODEL:\n', product)
+        self.assertNotIn('- Pose: ', product)
+        self.assertNotIn('Real skin', product)
 
     async def test_optional_wishes_are_saved_and_reach_prompt(self):
         from app.supabase_backend import get_files
@@ -201,8 +226,8 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             else:
                 prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text(encoding='utf-8')
             self.assertIn('Bengali festive styling; soft light', prompt)
-            self.assertIn('Never override product fidelity', prompt)
-        for notes in ('x' * 401, ['invalid']):
+            self.assertIn('it never changes PRODUCT', prompt)
+        for notes in ('x' * 101, ['invalid']):
             response = await self.submit({'preferences': json.dumps({'notes': notes})})
             self.assertEqual(response.status_code, 422)
         from app.services.preferences import CatalogPreferences
@@ -226,6 +251,24 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         for contents, content_type, expected in [(b'', 'image/png', 400), (b'not an image', 'image/png', 400), (self.image, 'text/plain', 400), (b'x' * (self.main.MAX_FILE_SIZE + 1), 'image/png', 413)]:
             response = await self.client.post('/jobs', files={'image': ('photo.png', contents, content_type)})
             self.assertEqual(response.status_code, expected, response.text)
+
+    async def test_webp_upload_is_accepted_and_stored_as_png(self):
+        with BytesIO() as buffer:
+            Image.new('RGB', (16, 16), 'gold').save(buffer, format='WEBP')
+            response = await self.client.post('/jobs', files={'image': ('photo.webp', buffer.getvalue(), 'image/webp')})
+        self.assertLess(response.status_code, 300, response.text)
+        source = await self.client.get(f"/jobs/{response.json()['job_id']}/source")
+        with Image.open(BytesIO(source.content)) as image:
+            self.assertEqual((image.format, image.size), ('PNG', (16, 16)))
+
+    async def test_upload_checks_the_real_format_not_only_the_content_type(self):
+        with BytesIO() as buffer:
+            Image.new('RGB', (16, 16)).save(buffer, format='GIF')
+            response = await self.client.post('/jobs', files={'image': ('photo.png', buffer.getvalue(), 'image/png')})
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn('JPG or PNG', response.json()['detail'])
+        response = await self.client.post('/jobs', files={'image': ('photo.gif', self.image, 'image/gif')})
+        self.assertEqual(response.status_code, 400, response.text)
 
     async def test_source_recovery_and_completed_result(self):
         response = await self.submit()
@@ -254,6 +297,46 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             await self.run_job(job_id)
         self.assertEqual((await self.client.get(f'/jobs/{job_id}')).json()['status'], 'failed')
 
+    async def test_provider_rate_limit_status_is_private_and_safe(self):
+        from openai import RateLimitError
+        job_id = (await self.submit()).json()['job_id']
+        error = RateLimitError('private diagnostic', response=httpx.Response(429,
+            request=httpx.Request('POST', 'https://provider.invalid'), headers={'Retry-After': '60'}),
+            body={'code': 'rate_limit_exceeded', 'type': 'rate_limit_error'})
+        with patch.object(self.worker, 'MOCK_GENERATION', False), patch.object(self.worker, 'generate_catalog_image', side_effect=error):
+            await self.run_job(job_id)
+        response = await self.client.get('/jobs/' + job_id)
+        self.assertEqual(response.json()['status'], 'queued')
+        self.assertIn('automatically', response.json()['message'])
+        self.assertGreater(response.json()['retry_after'], 0)
+        self.assertIn('no-store', response.headers['cache-control'])
+        self.assertNotIn('private diagnostic', response.text)
+        self.assertNotIn('lease_token', response.text)
+        history = (await self.client.get('/jobs')).json()
+        self.assertEqual(history[0]['message'], response.json()['message'])
+        self.user = self.AuthUser(uid='seller-b', email_verified=True)
+        self.assertEqual((await self.client.get('/jobs/' + job_id)).status_code, 404)
+
+    async def test_background_generation_keeps_api_responsive(self):
+        from threading import Event
+        started, release = Event(), Event()
+        job_id = (await self.submit()).json()['job_id']
+        def slow_provider(source, output, preferences):
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError('Fixture timed out')
+            Path(output).write_bytes(self.image)
+        with patch.object(self.worker, 'MOCK_GENERATION', False), patch.object(self.worker, 'generate_catalog_image', slow_provider):
+            task = asyncio.create_task(self.run_job(job_id))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 3))
+                self.assertEqual((await asyncio.wait_for(self.client.get('/health'), 1)).json(), {'status': 'ok'})
+                self.assertEqual((await self.client.get('/jobs/' + job_id)).json()['status'], 'processing')
+            finally:
+                release.set()
+                await task
+        self.assertEqual((await self.client.get('/jobs/' + job_id)).json()['status'], 'completed')
+
     async def test_whatsapp_mock_still_creates_product_job(self):
         prefix = '/webhooks/whatsapp/mock'
         session_id = (await self.client.post(f'{prefix}/start')).json()['session_id']
@@ -267,12 +350,12 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         job_id = response.json()['job_id']
         await self.run_job(job_id)
         prompt = (self.worker.GENERATED_DIR / f'{job_id}.txt').read_text()
-        self.assertIn('- Background: Minimal', prompt)
-        self.assertNotIn('MODEL AND STYLING:', prompt)
+        self.assertIn('- Setting: Minimal: ', prompt)
+        self.assertNotIn('\nMODEL:\n', prompt)
 
     async def test_anonymous_requests_are_denied(self):
         self.main.app.dependency_overrides.clear()
-        for path in ['/me', '/jobs', '/jobs/unknown', '/jobs/unknown/source', '/jobs/unknown/result']:
+        for path in ['/me', '/jobs', '/jobs/history', '/jobs/unknown', '/jobs/unknown/source', '/jobs/unknown/result']:
             response = await self.client.get(path)
             self.assertEqual(response.status_code, 401, response.text)
         self.assertEqual((await self.submit()).status_code, 401)
@@ -289,6 +372,75 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         for suffix in ['', '/source', '/result']:
             response = await self.client.get(f'/jobs/{job_id}{suffix}')
             self.assertEqual(response.status_code, 404, response.text)
+
+    def seed_creations(self, records):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.main.DB_PATH)) as connection, connection:
+            connection.executemany(
+                "INSERT INTO jobs(job_id, owner_id, deleted_at, created_at, status, image_path)"
+                " VALUES (?, ?, ?, ?, ?, '')",
+                [(*record, 'completed')[:5] for record in records],
+            )
+
+    async def test_failed_requests_have_their_own_history_view(self):
+        later = '2026-01-02T00:00:00+00:00'
+        self.seed_creations([
+            ('done', 'seller-a', 0, '2026-01-01T00:00:01+00:00'),
+            ('failed-first', 'seller-a', 0, '2026-01-01T00:00:02+00:00', 'failed'),
+            ('preview', 'seller-a', 0, '2026-01-01T00:00:03+00:00', 'mock_completed'),
+            ('deleted-failed', 'seller-a', 1, later, 'failed'),
+            ('other-failed', 'seller-b', 0, later, 'failed'),
+        ] + [(f'failed-{index:02}', 'seller-a', 0, later, 'failed') for index in range(25)])
+        creations = await self.client.get('/jobs/history')
+        self.assertEqual([row['job_id'] for row in creations.json()['jobs']], ['preview', 'done'])
+        self.assertEqual((await self.client.get('/jobs/history', params={'view': 'creations'})).json(), creations.json())
+        response = await self.client.get('/jobs/history', params={'view': 'failed'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers['cache-control'], 'private, no-store')
+        page = response.json()
+        shown = [row['job_id'] for row in page['jobs']]
+        self.assertEqual(shown, [f'failed-{index:02}' for index in range(24, 0, -1)])
+        page = (await self.client.get('/jobs/history', params={'view': 'failed', 'cursor': page['next_cursor']})).json()
+        shown += [row['job_id'] for row in page['jobs']]
+        self.assertEqual(shown[-2:], ['failed-00', 'failed-first'])
+        self.assertIsNone(page['next_cursor'])
+        self.assertEqual((await self.client.get('/jobs/history', params={'view': 'everything'})).status_code, 422)
+        self.user = self.AuthUser(uid='seller-b', email_verified=True)
+        self.assertEqual([row['job_id'] for row in (await self.client.get('/jobs/history', params={'view': 'failed'})).json()['jobs']], ['other-failed'])
+        self.assertEqual((await self.client.get('/jobs/history')).json()['jobs'], [])
+
+    async def test_recent_creations_paginate_without_a_total_cap(self):
+        timestamp = '2026-01-01T00:00:00+00:00'
+        ids = [f'creation-{index:03}' for index in range(105)]
+        self.seed_creations([(job_id, 'seller-a', 0, timestamp) for job_id in ids] + [
+            ('other-creation', 'seller-b', 0, timestamp),
+            ('hidden-creation', 'seller-a', 1, timestamp),
+            ('imported-creation', 'seller-a', 0, ''),
+        ])
+        expected = list(reversed(ids)) + ['imported-creation']
+        response = await self.client.get('/jobs/history')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers['cache-control'], 'private, no-store')
+        page = response.json()
+        displayed = [record['job_id'] for record in page['jobs']]
+        self.assertEqual(displayed, expected[:24])
+        first_cursor = page['next_cursor']
+        self.assertTrue(first_cursor)
+        self.assertEqual((await self.client.delete(f'/jobs/{displayed[-1]}')).status_code, 204)
+        self.seed_creations([('new-creation', 'seller-a', 0, '2026-01-02T00:00:00+00:00')])
+        for _ in range(4):
+            response = await self.client.get('/jobs/history', params={'cursor': page['next_cursor']})
+            self.assertEqual(response.status_code, 200, response.text)
+            page = response.json()
+            displayed.extend(record['job_id'] for record in page['jobs'])
+        self.assertIsNone(page['next_cursor'])
+        self.assertEqual(displayed, expected)
+        self.assertEqual(len((await self.client.get('/jobs')).json()), 12)
+        self.assertEqual((await self.client.get('/jobs/history', params={'cursor': 'invalid!'})).status_code, 400)
+        self.user = self.AuthUser(uid='seller-b', email_verified=True)
+        self.assertEqual([row['job_id'] for row in (await self.client.get('/jobs/history')).json()['jobs']], ['other-creation'])
+        self.assertEqual((await self.client.get('/jobs/history', params={'cursor': first_cursor})).json()['jobs'], [])
 
     async def test_unverified_email_cannot_use_generation(self):
         self.user = self.AuthUser(uid='unverified', email='new@example.com')
@@ -453,16 +605,20 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_delete_is_owner_scoped_and_cleanup_removes_files(self):
         from app import maintenance
         from app.supabase_backend import get_files
-        job_id = (await self.submit()).json()['job_id']
+        with patch('time.time', return_value=time.time() - 45 * 86400):
+            job_id = (await self.submit()).json()['job_id']
         self.assertEqual((await self.client.delete(f'/jobs/{job_id}')).status_code, 409)
         await self.run_job(job_id)
         self.user = self.AuthUser(uid='seller-b', email_verified=True)
         self.assertEqual((await self.client.delete(f'/jobs/{job_id}')).status_code, 404)
         self.user = self.AuthUser(uid='seller-a', email_verified=True)
+        files = get_files(self.main.UPLOAD_DIR, self.worker.GENERATED_DIR)
+        with patch.object(maintenance, 'get_files', return_value=files), patch.dict(os.environ, {'IMAGE_RETENTION_DAYS': '30', 'PUBLIC_DEMO_MODE': '0'}):
+            self.assertEqual(maintenance.cleanup_once(self.main.DB_PATH), 0)
+        self.assertEqual((await self.client.get(f'/jobs/{job_id}/source')).status_code, 200)
         self.assertEqual((await self.client.delete(f'/jobs/{job_id}')).status_code, 204)
         self.assertEqual((await self.client.get(f'/jobs/{job_id}/source')).status_code, 404)
         self.assertEqual((await self.client.get('/jobs')).json(), [])
-        files = get_files(self.main.UPLOAD_DIR, self.worker.GENERATED_DIR)
         with patch.object(maintenance, 'get_files', return_value=files):
             self.assertEqual(maintenance.cleanup_once(self.main.DB_PATH), 1)
             self.assertEqual(maintenance.cleanup_once(self.main.DB_PATH), 0)
@@ -488,7 +644,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
             preferences = self.worker.get_job_data(job_id)[1]
             self.assertEqual(preferences, {'model_type': 'Product only', 'use_case': use_case})
             from app.services.prompt_builder import build_catalog_prompt
-            self.assertIn('INTENDED USE: ' + use_case, build_catalog_prompt(preferences))
+            self.assertIn('- Use: ' + use_case, build_catalog_prompt(preferences))
             await self.run_job(job_id)
         invalid = await self.submit({'preferences': json.dumps({'use_case': 'unsupported destination'})})
         self.assertEqual(invalid.status_code, 422)
@@ -541,6 +697,68 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         # The original remains available through the existing owner-scoped path.
         self.assertEqual((await self.client.get('/jobs/' + first['job_id'] + '/source')).status_code, 200)
 
+    async def test_surprise_me_needs_only_the_piece_and_photo_size(self):
+        from app.supabase_backend import get_files
+        source = [('images', ('necklace.png', self.image, 'image/png'))]
+        surprise = {'jewellery_type': 'Necklace', 'shot_style': 'Surprise me', 'export_preset': 'Instagram Post',
+                    'creative_direction': 'surprise'}
+        for invalid in ([{**surprise, 'export_preset': None}], [{**surprise, 'creative_direction': 'guided'}],
+                        [{**surprise, 'model_type': 'Female'}], [{**surprise, 'surprise_concept': 'forged'}],
+                        [surprise, {**surprise, 'shot_style': 'Studio', 'creative_direction': 'guided'}]):
+            rejected = await self.submit_batch([{'outputs': invalid}], files=source)
+            self.assertEqual(rejected.status_code, 422, rejected.text)
+        response = await self.submit_batch([{'outputs': [{**surprise, 'notes': 'ignored', 'background': 'Wedding'}]}], files=source)
+        self.assertEqual(response.status_code, 202, response.text)
+        [job] = response.json()['jobs']
+        self.assertEqual(job['preferences'], surprise)
+        await self.run_job(job['job_id'])
+        files = get_files(self.main.UPLOAD_DIR, self.worker.GENERATED_DIR)
+        prompt = files.read(files.location(self.user.uid, job['job_id'], 'prompt.txt')).decode()
+        for detail in ('Surprise me: the customer chose only the piece and the photo size', 'First study the piece',
+                       'Instagram Post, 1:1 square', 'PRODUCT (never change)', 'IF A MODEL WEARS IT'):
+            self.assertIn(detail, prompt)
+        for line in ('- Setting:', '- Outfit', '- Model:', 'ignored'):
+            self.assertNotIn(line, prompt)
+
+    async def test_studio_creative_wishes_persist_per_output_and_reach_worker(self):
+        from app.supabase_backend import get_files
+        source = [('images', ('ring.png', self.image, 'image/png'))]
+        base = {'jewellery_type': 'Ring', 'export_preset': 'Instagram Story'}
+        guided = {**base, 'shot_style': 'Studio', 'wish_presets': ['soft_daylight', 'minimal_studio']}
+        creative = {**base, 'shot_style': 'Modern Wear', 'model_type': 'Female', 'age_range': '40-50',
+                    'skin_tone': 'Deep', 'background': 'Luxury studio', 'outfit': 'Formal',
+                    'wish_presets': ['underwater', 'dramatic_shadows'], 'notes': '  Keep the stones easy to see.  ',
+                    'creative_direction': 'surprise'}
+        for invalid_ideas in (['unsupported'], ['soft_daylight', 'dramatic_shadows'], ['natural_pose']):
+            invalid = await self.submit_batch([{'outputs': [{**guided, 'wish_presets': invalid_ideas}]}], files=source)
+            self.assertEqual(invalid.status_code, 422, invalid.text)
+        response = await self.submit_batch([{'outputs': [guided, creative]}], files=source)
+        self.assertEqual(response.status_code, 202, response.text)
+        batch = response.json()
+        self.assertEqual(len(batch['jobs']), 2)
+        files = get_files(self.main.UPLOAD_DIR, self.worker.GENERATED_DIR)
+        prompts = []
+        for job in batch['jobs']:
+            await self.run_job(job['job_id'])
+            prompts.append(files.read(files.location(self.user.uid, job['job_id'], 'prompt.txt')).decode())
+        standard_prompt, surprise_prompt = prompts
+        self.assertIn('Studio product photograph', standard_prompt)
+        self.assertIn('- Light: Soft daylight', standard_prompt)
+        self.assertIn('- Setting: Minimal studio', standard_prompt)
+        self.assertIn('Product only: no people', standard_prompt)
+        self.assertNotIn('Surprise me', standard_prompt)
+        for detail in ('Surprise me', 'model fully submerged', 'adult Indian Female model', '40-50',
+                       'skin tone Deep', 'ring finger (fourth finger)', 'Instagram Story',
+                       'PRODUCT (never change)', 'Keep the stones easy to see.', '- Light: Dramatic shadows'):
+            self.assertIn(detail, surprise_prompt)
+        for guided_rule in ('Contemporary fashion editorial', '- Setting: Luxury studio', '- Outfit: Formal', 'Light and mood'):
+            self.assertNotIn(guided_rule, surprise_prompt)
+        reopened = (await self.client.get('/batches/' + batch['batch_id'])).json()['jobs']
+        self.assertTrue(all(job['status'] == 'mock_completed' for job in reopened))
+        self.assertEqual(reopened[1]['preferences']['wish_presets'], creative['wish_presets'])
+        self.assertEqual(reopened[1]['preferences']['creative_direction'], 'surprise')
+        self.assertEqual(reopened[1]['preferences']['notes'], 'Keep the stones easy to see.')
+
     async def test_bulk_idempotency_is_owned_and_changed_brief_is_rejected(self):
         first = await self.submit_batch()
         repeated = await self.submit_batch()
@@ -580,7 +798,7 @@ class CatalogFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 202, response.text)
         preferences = self.worker.get_job_data(response.json()['job_id'])[1]
         from app.services.prompt_builder import build_catalog_prompt
-        self.assertIn('SHOT TYPE: Product close-up', build_catalog_prompt(preferences))
+        self.assertIn('- Shot: Product close-up. Macro detail', build_catalog_prompt(preferences))
         self.assertNotIn('age_range', preferences)
         await self.run_job(response.json()['job_id'])
 

@@ -18,7 +18,7 @@ use the [website pilot run](WEBSITE_PILOT.md). The [Day 0 execution report](PILO
 | Cost controls | Per-user/global daily limits, cooldown, active-job limit, optional invited UIDs | SQL repair active; live daily-quota check passed; global quota verified in isolated PostgreSQL |
 | Duplicate requests | Owner-scoped idempotency key with photo/preferences fingerprint | Implemented in API and frontend |
 | Reliability | Persistent claims, heartbeat, expired leases, bounded retries | Local process restart recovered a cloud-persisted mock request; lease checks passed in PostgreSQL |
-| Data lifecycle | Owner-checked deletion, retryable private-file cleanup, 30-day new-request retention | Live owner deletion and foreign-account rejection passed; scheduled retention remains implemented |
+| Data lifecycle | Creations stay saved until deletion, with owner checks and retryable private-file cleanup | Restart API and cleanup workers together so an older process cannot apply the previous automatic expiry policy |
 | Privacy | `/privacy` notice describing actual preview behavior | Implemented; operator identity/contact still needed for wider launch |
 | Frontend hosting | Firebase SPA rewrites and response headers | Configured; public deployment pending account access/backend URL |
 | Backend hosting | Non-root Dockerfile and free Render Blueprint | Docker build and isolated container smoke checks passed; deployment pending |
@@ -74,7 +74,7 @@ failed/deleted accepted submissions. Retries using the same idempotency key do
 not reserve another job or consume another request quota. Quotas are request
 limits; they do not measure provider dollars.
 
-Render Free sleeps after inactivity. Recovery and retention run when the service
+Render Free sleeps after inactivity. Recovery and private-file cleanup run when the service
 is active; free hosting has cold starts and does not guarantee continuous
 processing. The database stays authoritative across restarts. Requests without
 a completed upload expire after 30 minutes. Mock jobs get at most three attempts.

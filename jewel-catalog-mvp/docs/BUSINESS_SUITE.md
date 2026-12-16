@@ -1,5 +1,8 @@
 # Shop catalogs and customer apps
 
+The current access and rollout rules are in [Image Studio and Premium Catalog](PREMIUM_CATALOG.md).
+They supersede the original onboarding and welcome-credit rules below.
+
 ## Try the suite
 
 1. Open **My shop** (`/business`). Sign in, link Google and verify your phone on
@@ -31,6 +34,9 @@ in to the existing account rather than automatic merging. New owner onboarding
 requires linked Google, verified email and phone, and recorded contact consent.
 Owner and phone claims make the welcome award idempotent across retries/accounts.
 An account may also shop as a customer without receiving another image bonus.
+Customers save favourites on their device without signing in; verified phone and
+consent are needed only to sync favourites to an account or request a callback
+(see `CUSTOMER_STOREFRONT.md`).
 
 SQL 005 replaces wallet-view grants with zero-balance wallet creation plus an
 atomic owner-onboarding grant. Previously awarded wallets are recorded as legacy
@@ -65,8 +71,8 @@ failures. No raw phone/token-bearing SDK response is displayed or logged.
 ## Catalog images and deletion
 
 Adding a product copies its completed result into a separate private catalog
-object. The ordinary 30-day generation cleanup cannot delete this copy. Deleting
-a generation request does not unpublish its catalog item. Product metadata can
+object. Deleting a Studio creation keeps its catalog copy and publication state.
+Product metadata can
 still be edited after the original history is gone. Unpublishing an item/shop
 immediately rejects new public image/metadata requests; already downloaded files
 cannot be recalled. Catalog/account removal is an explicit operator process;

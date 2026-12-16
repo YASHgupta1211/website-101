@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 from app.persistence import get_repository
+from app.shared_demo import demo_enabled
 from app.supabase_backend import get_files
 
 logger = logging.getLogger(__name__)
@@ -14,8 +15,9 @@ logger = logging.getLogger(__name__)
 def cleanup_once(database=Path('jobs.db')):
     repository = get_repository(database)
     files = get_files()
-    days = max(1, int(os.getenv('IMAGE_RETENTION_DAYS', '30')))
-    repository.expire_before(int(time.time()) - days * 86400)
+    if demo_enabled():
+        days = max(1, int(os.getenv('IMAGE_RETENTION_DAYS', '30')))
+        repository.expire_before(int(time.time()) - days * 86400)
     count = 0
     for job in repository.purge_candidates():
         try:
@@ -35,7 +37,7 @@ async def maintenance_loop():
         try:
             await asyncio.to_thread(cleanup_once)
         except Exception as error:
-            logger.error('Retention cleanup unavailable (%s).', type(error).__name__)
+            logger.error('Private-file cleanup unavailable (%s).', type(error).__name__)
         await asyncio.sleep(3600)
 
 

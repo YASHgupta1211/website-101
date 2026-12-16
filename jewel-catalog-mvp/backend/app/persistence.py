@@ -4,13 +4,14 @@ import os
 import sqlite3
 import time
 import secrets
+import math
 from contextlib import closing
 from pathlib import Path
 
 from app.supabase_backend import SupabaseRepository
 from app.job_policy import SubmissionError
 from app.database_indexes import initialize_job_indexes
-from app.wallet import SQLITE_SCHEMA
+from app.wallet import SQLITE_SCHEMA, WELCOME_CREDITS, claim_onboarding_credits
 
 
 class SQLiteRepository:
@@ -56,10 +57,20 @@ class SQLiteRepository:
                 )
             """)
 
+            profile_columns = {row[1] for row in conn.execute('PRAGMA table_info(users)')}
+            for column, declaration in {
+                'city': "TEXT NOT NULL DEFAULT ''", 'studio_role': "TEXT NOT NULL DEFAULT ''",
+                'age_range': "TEXT NOT NULL DEFAULT ''", 'name_confirmed': 'INTEGER NOT NULL DEFAULT 0',
+                'avatar_version': 'TEXT',
+            }.items():
+                if column not in profile_columns:
+                    conn.execute(f'ALTER TABLE users ADD COLUMN {column} {declaration}')
+            conn.execute('CREATE TABLE IF NOT EXISTS onboarding_emails (email_key TEXT PRIMARY KEY, owner_id TEXT NOT NULL)')
+
         with closing(sqlite3.connect(self.path)) as conn, conn:
             columns = {row[1] for row in conn.execute('PRAGMA table_info(jobs)')}
             for column, declaration in {
-                'batch_id': 'TEXT', 'request_key': 'TEXT', 'request_hash': 'TEXT',
+                'photo_check': 'TEXT', 'batch_id': 'TEXT', 'request_key': 'TEXT', 'request_hash': 'TEXT',
                 'deleted_at': 'INTEGER NOT NULL DEFAULT 0', 'purged_at': 'INTEGER NOT NULL DEFAULT 0',
                 'submitted_at': 'INTEGER NOT NULL DEFAULT 0',
                 'source_ready': 'INTEGER NOT NULL DEFAULT 1',
@@ -82,6 +93,8 @@ class SQLiteRepository:
             if 'owner_id' not in columns:
                 conn.execute('ALTER TABLE mock_sessions ADD COLUMN owner_id TEXT')
             initialize_job_indexes(conn)
+            conn.execute('CREATE TABLE IF NOT EXISTS generation_dispatch (id INTEGER PRIMARY KEY CHECK(id=1), next_at INTEGER NOT NULL DEFAULT 0)')
+            conn.execute('INSERT OR IGNORE INTO generation_dispatch(id) VALUES (1)')
         with closing(sqlite3.connect(self.path)) as conn:
             conn.executescript(SQLITE_SCHEMA)
         from app.suite_store import initialize_suite
@@ -165,6 +178,14 @@ class SQLiteRepository:
             conn.row_factory = sqlite3.Row
             return [dict(row) for row in conn.execute('SELECT * FROM jobs WHERE owner_id=? AND batch_id=? AND deleted_at=0 ORDER BY created_at,job_id', (owner, batch_id))]
 
+    def change_photo_check(self, job, previous, value):
+        group = 'batch_id' if job.get('batch_id') else 'job_id'
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            return conn.execute(
+                f'UPDATE jobs SET photo_check=? WHERE owner_id=? AND {group}=? AND photo_check IS ?',
+                (value, job['owner_id'], job[group], previous),
+            ).rowcount > 0
+
     def activate_batch(self, batch_id, owner):
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
@@ -188,7 +209,8 @@ class SQLiteRepository:
             balance = conn.execute('SELECT balance FROM wallets WHERE owner_id=?', (owner_id,)).fetchone()[0]
             conn.row_factory = sqlite3.Row
             entries = [dict(row) for row in conn.execute('SELECT amount,kind,job_id,created_at FROM wallet_entries WHERE owner_id=? ORDER BY created_at DESC,rowid DESC LIMIT 50', (owner_id,))]
-            return {'balance': balance, 'welcome_credits': 10, 'entries': entries}
+            claimed = conn.execute("SELECT 1 FROM wallet_entries WHERE owner_id=? AND kind='welcome'", (owner_id,)).fetchone()
+            return {'balance': balance, 'welcome_credits': WELCOME_CREDITS, 'welcome_claimed': bool(claimed), 'entries': entries}
 
     def set_source(self, job_id, location):
         with closing(sqlite3.connect(self.path)) as conn, conn:
@@ -198,7 +220,10 @@ class SQLiteRepository:
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('UPDATE jobs SET source_ready = 1 WHERE job_id = ? AND status = ?', (job_id, 'received'))
 
-    def claim_job(self, job_id=None, lease_seconds=120):
+    def claim_generation_job(self, job_id, limits):
+        return self.claim_job(job_id, provider_limits=limits)
+
+    def claim_job(self, job_id=None, lease_seconds=120, provider_limits=None):
         now = int(time.time())
         token = secrets.token_hex(24)
         with closing(sqlite3.connect(self.path)) as conn, conn:
@@ -209,6 +234,11 @@ class SQLiteRepository:
             conn.execute("UPDATE jobs SET status='failed', error_code='UPLOAD_INTERRUPTED' WHERE status IN ('received','queued') AND source_ready=0 AND submitted_at < ?", (now - 1800,))
             query = "SELECT * FROM jobs WHERE deleted_at=0 AND source_ready=1 AND status IN ('received','queued','processing') AND available_at<=? AND (status IN ('received','queued') OR (status='processing' AND lease_until<? AND generation_mode='mock'))"
             values = [now, now]
+            if provider_limits is not None:
+                next_at = conn.execute('SELECT next_at FROM generation_dispatch WHERE id=1').fetchone()[0]
+                active = conn.execute("SELECT count(*) FROM jobs WHERE status='processing' AND generation_mode='real' AND lease_until>=?", (now,)).fetchone()[0]
+                query += " AND (generation_mode!='real' OR (?<=? AND ?<?))"
+                values.extend([next_at, now, active, provider_limits.concurrency])
             if job_id:
                 query += ' AND job_id=?'
                 values.append(job_id)
@@ -219,6 +249,9 @@ class SQLiteRepository:
                 conn.execute("UPDATE jobs SET status='failed', error_code='RETRIES_EXHAUSTED' WHERE job_id=?", (row['job_id'],))
                 return None
             conn.execute("UPDATE jobs SET status='processing', attempts=attempts+1, lease_token=?, lease_until=? WHERE job_id=?", (token, now + lease_seconds, row['job_id']))
+            if provider_limits is not None and row['generation_mode'] == 'real':
+                next_at = math.ceil(time.time()) + provider_limits.interval if provider_limits.interval else 0
+                conn.execute('UPDATE generation_dispatch SET next_at=? WHERE id=1', (next_at,))
             result = dict(row)
             result.update(status='processing', attempts=row['attempts']+1, lease_token=token)
             return result
@@ -234,6 +267,16 @@ class SQLiteRepository:
     def retry_job(self, job_id, token, delay):
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("UPDATE jobs SET status='queued', lease_token=NULL, lease_until=0, available_at=? WHERE job_id=? AND lease_token=? AND status='processing'", (int(time.time())+delay, job_id, token))
+
+    def retry_rate_limited_job(self, job_id, token, delay, exhausted=False):
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            until = math.ceil(time.time()) + delay
+            changed = conn.execute("UPDATE jobs SET status=?,error_code=?,lease_token=NULL,lease_until=0,available_at=? WHERE job_id=? AND lease_token=? AND status='processing'",
+                ('failed' if exhausted else 'queued', 'PROVIDER_RATE_LIMIT_EXHAUSTED' if exhausted else 'PROVIDER_RATE_LIMIT', until, job_id, token)).rowcount
+            if changed:
+                conn.execute('UPDATE generation_dispatch SET next_at=max(next_at,?) WHERE id=1', (until,))
+            return bool(changed)
 
     def get_job(self, job_id, owner_id=None):
         query = 'SELECT * FROM jobs WHERE job_id = ?'
@@ -251,6 +294,20 @@ class SQLiteRepository:
             conn.row_factory = sqlite3.Row
             return [dict(row) for row in conn.execute(
                 'SELECT * FROM jobs WHERE owner_id = ? AND deleted_at=0 ORDER BY created_at DESC, rowid DESC LIMIT ?', (owner_id, limit))]
+
+    def list_jobs_page(self, owner_id, limit, before, view=None):
+        query = 'SELECT * FROM jobs WHERE owner_id=? AND deleted_at=0'
+        values = (owner_id,)
+        if view == 'failed':
+            query += " AND status='failed'"
+        elif view == 'creations':
+            query += " AND status!='failed'"
+        if before is not None:
+            query += ' AND (created_at, job_id) < (?, ?)'
+            values += before
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(row) for row in conn.execute(query + ' ORDER BY created_at DESC, job_id DESC LIMIT ?', (*values, limit))]
 
     def update_status(self, job_id, status):
         with closing(sqlite3.connect(self.path)) as conn, conn:
@@ -290,9 +347,27 @@ class SQLiteRepository:
             conn.row_factory = sqlite3.Row
             return dict(conn.execute('SELECT * FROM users WHERE uid = ?', (uid,)).fetchone())
 
-    def save_profile(self, uid, name, business):
+    def save_profile(self, uid, name, business, *, city=None, studio_role=None, age_range=None):
+        values = {'name': name, 'business': business, 'name_confirmed': 1}
+        values.update({key: value for key, value in {'city': city, 'studio_role': studio_role, 'age_range': age_range}.items() if value is not None})
+        columns = ','.join(values)
+        placeholders = ','.join('?' for _ in values)
+        updates = ','.join(f'{key}=excluded.{key}' for key in values)
         with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.execute('INSERT INTO users (uid, name, business) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET name=excluded.name, business=excluded.business', (uid, name, business))
+            conn.execute(f'INSERT INTO users (uid,{columns}) VALUES (?,{placeholders}) ON CONFLICT(uid) DO UPDATE SET {updates}',
+                         (uid, *values.values()))
+
+    def reconcile_onboarding(self, uid, email_key, phone_verified):
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            return claim_onboarding_credits(conn, uid, email_key, phone_verified)
+
+    def swap_profile_avatar(self, uid, version):
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            previous = conn.execute('SELECT avatar_version FROM users WHERE uid=?', (uid,)).fetchone()[0]
+            conn.execute('UPDATE users SET avatar_version=? WHERE uid=?', (version, uid))
+            return previous
 
     def create_session(self, session):
         with closing(sqlite3.connect(self.path)) as conn, conn:
